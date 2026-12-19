@@ -355,6 +355,14 @@ def render_segment(i, shot, tl, project, pdir, workdir, W, H, fps, strength, fd,
             ang = min(1.1, max(0.35, 0.25 + float(vg["amount"]) * 1.7))
             vf.append(f"vignette=angle={ang:.3f}")
 
+    # zoom qui traverse : le plan d'avant fonce en zoom, celui-ci arrive zoomé et se dézoome d'un coup
+    zin = _zoom_through(i, shot, project, L, fps, W, H, "in")
+    if zin:
+        vf.extend(zin)
+    zout = _zoom_through(i, shot, project, L, fps, W, H, "out")
+    if zout:
+        vf.extend(zout)
+
     # transitions d'entrée et fondus
     ttype = shot["transition"]["type"]
     if i > 0 and ttype in ("flash", "dip_black"):
@@ -385,6 +393,40 @@ def render_segment(i, shot, tl, project, pdir, workdir, W, H, fps, strength, fd,
     _run_in(workdir, [*inputs, "-vf", ",".join(vf), "-t", f"{L:.3f}", "-r", str(fps), "-an",
                       "-c:v", "libx264", "-preset", "fast", "-crf", "13", os.path.basename(seg)])
     return seg
+
+
+ZOOM_THROUGH = 1.9  # agrandissement maximal au moment de la coupe
+
+
+def _zoom_through(i, shot, project, L, fps, W, H, side):
+    """Filtres de la liaison « zoom qui traverse ».
+    side="in"  : ce plan a la transition → il commence zoomé ×1,9 et revient à ×1 (démarrage brutal, fin douce).
+    side="out" : le plan suivant a la transition → ce plan finit en fonçant de ×1 à ×1,9 (accélération).
+    Un léger flou de vitesse entoure la coupe."""
+    shots = project["shots"]
+    if side == "in":
+        if i == 0 or shot["transition"]["type"] != "zoom":
+            return None
+        d = float(shot["transition"].get("duration") or 0.3)
+    else:
+        if i + 1 >= len(shots) or shots[i + 1]["transition"]["type"] != "zoom":
+            return None
+        d = float(shots[i + 1]["transition"].get("duration") or 0.3)
+    d = max(0.1, min(d, L * 0.6))
+    nf = max(2, int(round(L * fps)))
+    nd = max(2, int(round(d * fps)))
+    Z = ZOOM_THROUGH - 1
+    if side == "in":
+        p = f"min(1,on/{nd})"
+        z = f"1+{Z:.3f}*pow(1-{p},2)"
+        blur = f"lt(t,{min(d, 0.1):.3f})"
+    else:
+        p = f"max(0,(on-{nf - nd})/{nd})"
+        z = f"1+{Z:.3f}*pow({p},2)"
+        blur = f"gte(t,{L - min(d, 0.1):.3f})"
+    return [f"scale={W * 2}:{H * 2}:flags=bicubic",
+            f"zoompan=z='{z}':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={W}x{H}:fps={fps}",
+            f"gblur=sigma=5:enable='{blur}'"]
 
 
 def _run_in(cwd, args):
@@ -532,6 +574,8 @@ def effect_labels(shot):
         out.append("Flash blanc")
     elif t == "dip_black":
         out.append("Flash noir")
+    elif t == "zoom":
+        out.append("Zoom qui traverse")
     if "zoom" in eff:
         z = eff["zoom"]
         pct = round((z["amount"] - 1) * 100)

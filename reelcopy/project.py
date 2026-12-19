@@ -389,13 +389,15 @@ def update_shot(pid, i, data):
         if "continues" in data and i > 0:
             sh["continues"] = bool(data["continues"])
             sh["continues_locked"] = True
-        if "transition" in data and data["transition"] in ("cut", "dissolve", "flash", "dip_black"):
+        if "transition" in data and data["transition"] in ("cut", "dissolve", "flash", "dip_black", "zoom"):
             tt = data["transition"]
             dur = float(data.get("transition_duration") or sh["transition"].get("duration") or 0)
             if tt == "dissolve" and dur <= 0:
                 dur = 0.4
             if tt in ("flash", "dip_black") and dur <= 0:
                 dur = 0.2
+            if tt == "zoom" and dur <= 0:
+                dur = 0.3  # durée de chaque moitié : fin du plan d'avant + début de celui-ci
             sh["transition"] = {"type": tt, "duration": 0.0 if tt == "cut" else dur}
         if "effects" in data and isinstance(data["effects"], dict):
             eff = sh.setdefault("effects", {})

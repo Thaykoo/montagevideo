@@ -240,7 +240,7 @@ function clipOptions(selected, emptyLabel = "— choisir une vidéo —") {
   return `<option value="">${emptyLabel}</option>` + Object.values(P.clips).map(c =>
     `<option value="${c.id}" ${c.id === selected ? "selected" : ""}>${esc(c.name)} (${f2(c.duration)} s)</option>`).join("");
 }
-const TRANS = { cut: "Coupe franche", dissolve: "Fondu enchaîné", flash: "Flash blanc", dip_black: "Flash noir" };
+const TRANS = { cut: "Coupe franche", dissolve: "Fondu enchaîné", flash: "Flash blanc", dip_black: "Flash noir", zoom: "Zoom qui traverse (liaison)" };
 const FILTERS = { auto: "Copier le look de l'original", none: "Aucun filtre", bw: "Noir & blanc", negative: "Négatif", negative_bw: "Négatif N&B" };
 
 // vitesse la plus rapide (au centième) pour que toute la vidéo couvre la durée du plan
