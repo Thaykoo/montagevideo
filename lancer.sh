@@ -8,9 +8,16 @@ notify() { command -v notify-send >/dev/null && notify-send -i "$PWD/static/icon
 # déjà lancé ? on ouvre juste la page
 if curl -s -m 1 "$URL/api/projects" >/dev/null 2>&1; then xdg-open "$URL" >/dev/null 2>&1; exit 0; fi
 
+# nouvelle version sur GitHub ? (modifications faites depuis le téléphone)
+if [ -d .git ] && timeout 15 git pull -q --ff-only origin main >>"$LOG" 2>&1; then
+  if [ -x .venv/bin/python ] && ! cmp -s requirements.txt .venv/.requirements; then
+    .venv/bin/pip install -q -r requirements.txt >>"$LOG" 2>&1 && cp requirements.txt .venv/.requirements
+  fi
+fi
+
 if [ ! -x .venv/bin/python ]; then
   notify "Première installation (1 à 2 minutes)…"
-  { python3 -m venv .venv && .venv/bin/pip install -q --upgrade pip && .venv/bin/pip install -q -r requirements.txt; } >>"$LOG" 2>&1 \
+  { python3 -m venv .venv && .venv/bin/pip install -q --upgrade pip && .venv/bin/pip install -q -r requirements.txt && cp requirements.txt .venv/.requirements; } >>"$LOG" 2>&1 \
     || { notify "Échec de l'installation : voir reelcopy.log"; exit 1; }
 fi
 
