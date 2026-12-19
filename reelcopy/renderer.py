@@ -356,10 +356,10 @@ def render_segment(i, shot, tl, project, pdir, workdir, W, H, fps, strength, fd,
             vf.append(f"vignette=angle={ang:.3f}")
 
     # zoom qui traverse : le plan d'avant fonce en zoom, celui-ci arrive zoomé et se dézoome d'un coup
-    zin = _zoom_through(i, shot, project, L, fps, W, H, "in")
+    zin = _zoom_through(i, shot, project, L, fps, W, H, "in", slot, pdir)
     if zin:
         vf.extend(zin)
-    zout = _zoom_through(i, shot, project, L, fps, W, H, "out")
+    zout = _zoom_through(i, shot, project, L, fps, W, H, "out", slot, pdir)
     if zout:
         vf.extend(zout)
 
@@ -398,35 +398,69 @@ def render_segment(i, shot, tl, project, pdir, workdir, W, H, fps, strength, fd,
 ZOOM_THROUGH = 1.9  # agrandissement maximal au moment de la coupe
 
 
-def _zoom_through(i, shot, project, L, fps, W, H, side):
+def _lens_center(slot, project, pdir, L):
+    """Centre (0-1) du verre du masque à la fin du plan, si une vidéo est incrustée dans le masque."""
+    ov = slot.get("overlay") or {}
+    clip = project["clips"].get(slot.get("clip_id"))
+    zone = (clip or {}).get("zone") or {}
+    if not (ov.get("clip_id") or ov.get("burst")) or not zone.get("track"):
+        return None
+    try:
+        import numpy as np
+        z = np.load(os.path.join(pdir, zone["track"]))
+        boxes, tfps = z["boxes"], float(z["fps"])
+        speed = float(slot.get("speed") or 1.0)
+        t = float(slot.get("offset") or 0.0) + L * speed
+        if clip.get("duration"):
+            t = min(t, clip["duration"] - 0.05)  # vidéo figée : dernière image
+        cx, cy, bw, bh = boxes[int(np.clip(round(t * tfps), 0, len(boxes) - 1))]
+        mx, my, mw, mh = zone.get("mask_box") or (0, 0, 1, 1) if zone.get("shape") == "auto" else (0, 0, 1, 1)
+        return (float(cx - bw / 2 + (mx + mw / 2) * bw), float(cy - bh / 2 + (my + mh / 2) * bh))
+    except Exception:
+        return None
+
+
+def _zoom_through(i, shot, project, L, fps, W, H, side, slot=None, pdir=""):
     """Filtres de la liaison « zoom qui traverse ».
-    side="in"  : ce plan a la transition → il commence zoomé ×1,9 et revient à ×1 (démarrage brutal, fin douce).
-    side="out" : le plan suivant a la transition → ce plan finit en fonçant de ×1 à ×1,9 (accélération).
+    side="out" : le plan suivant a la transition → ce plan finit en fonçant en zoom (accélération).
+                 S'il y a une vidéo dans le masque, on plonge DANS le verre (×6 vers le verre) :
+                 le plan suivant (la suite de cette vidéo en plein écran) arrive comme si on y entrait.
+    side="in"  : ce plan a la transition → il commence zoomé et revient à ×1 (démarrage brutal, fin douce).
     Un léger flou de vitesse entoure la coupe."""
     shots = project["shots"]
+    slot = slot or {}
     if side == "in":
         if i == 0 or shot["transition"]["type"] != "zoom":
             return None
         d = float(shot["transition"].get("duration") or 0.3)
+        prev = shots[i - 1].get("slot") or {}
+        zmax = 1.35 if (prev.get("overlay") or {}).get("clip_id") else ZOOM_THROUGH  # sortie du verre : en douceur
     else:
         if i + 1 >= len(shots) or shots[i + 1]["transition"]["type"] != "zoom":
             return None
         d = float(shots[i + 1]["transition"].get("duration") or 0.3)
+        zmax = ZOOM_THROUGH
+    center = _lens_center(slot, project, pdir, L) if side == "out" else None
+    if center:
+        zmax, d = 6.0, max(d, 0.45)  # plongée dans le verre : plus fort et un peu plus long
     d = max(0.1, min(d, L * 0.6))
     nf = max(2, int(round(L * fps)))
     nd = max(2, int(round(d * fps)))
-    Z = ZOOM_THROUGH - 1
     if side == "in":
         p = f"min(1,on/{nd})"
-        z = f"1+{Z:.3f}*pow(1-{p},2)"
+        z = f"1+{zmax - 1:.3f}*pow(1-{p},2)"
         blur = f"lt(t,{min(d, 0.1):.3f})"
     else:
         p = f"max(0,(on-{nf - nd})/{nd})"
-        z = f"1+{Z:.3f}*pow({p},2)"
-        blur = f"gte(t,{L - min(d, 0.1):.3f})"
+        # croissance exponentielle : on accélère en entrant, sans à-coup
+        z = f"exp({__import__('math').log(zmax):.4f}*pow({p},2))"
+        blur = f"gte(t,{L - min(d, 0.12):.3f})"
+    cx, cy = center or (0.5, 0.5)
+    x = f"max(0,min(iw-iw/zoom,{cx:.4f}*iw-iw/zoom/2))"
+    y = f"max(0,min(ih-ih/zoom,{cy:.4f}*ih-ih/zoom/2))"
     return [f"scale={W * 2}:{H * 2}:flags=bicubic",
-            f"zoompan=z='{z}':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={W}x{H}:fps={fps}",
-            f"gblur=sigma=5:enable='{blur}'"]
+            f"zoompan=z='{z}':d=1:x='{x}':y='{y}':s={W}x{H}:fps={fps}",
+            f"gblur=sigma=6:enable='{blur}'"]
 
 
 def _run_in(cwd, args):
