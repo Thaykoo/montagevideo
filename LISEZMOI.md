@@ -45,3 +45,21 @@ Le modèle de détourage d'objets (≈ 170 Mo) se télécharge tout seul la prem
 - **Réutiliser** (sur l'accueil) : garde le modèle et repart à zéro pour une nouvelle vidéo.
 
 Les projets sont rangés dans le dossier `projets/`.
+
+## Sur le téléphone
+1. Lance ReelCopy sur l'ordinateur et clique sur **📱 Téléphone** : un QR code s'affiche.
+2. Téléphone sur le **même Wi-Fi**, scanne le code avec l'appareil photo.
+3. Menu du navigateur → **« Ajouter à l'écran d'accueil »** : ReelCopy apparaît comme une appli.
+
+Le calcul se fait sur l'ordinateur, qui doit rester allumé avec ReelCopy lancé. Sur le téléphone, on
+touche une vidéo de la liste puis le plan où la placer. Le lien contient un code d'accès secret : les
+autres appareils du Wi-Fi n'y ont pas accès sans lui.
+
+Si le téléphone n'arrive pas à se connecter, le pare-feu de l'ordinateur bloque le port ; une seule fois :
+`sudo ufw allow 5077/tcp`
+
+## Modifier le logiciel depuis GitHub
+Le code est sur GitHub (Thaykoo/montagevideo). Les modifications faites depuis l'application Claude
+Code (reliée à ce dépôt) arrivent sur GitHub ; l'ordinateur les récupère tout seul au lancement, ou avec
+le bouton **🔄 Mettre à jour**. Si la modification arrive sous forme de *pull request*, il faut d'abord
+appuyer sur **Merge** dans GitHub.
