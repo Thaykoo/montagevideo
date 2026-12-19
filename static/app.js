@@ -260,6 +260,107 @@ function maskTimeline(i, sh, ov) {
   </div>`;
 }
 
+// ------------------------------------------------------------------ cadrage de la vidéo du masque (dans le plan)
+// L'image de la vidéo du masque avec un cadre = ce qu'on voit dans le verre. On fait glisser l'image
+// pour recadrer, on zoome avec la réglette, les boutons ou deux doigts. Même calcul que le rendu.
+function lensAspect(main) {
+  const z = main.zone || {}, r = z.rect || [0, 0, 1, 1], mb = z.shape === "auto" && z.mask_box ? z.mask_box : [0, 0, 1, 1];
+  return Math.max(0.2, (r[2] * (main.width || 1) * mb[2]) / Math.max(1e-6, r[3] * (main.height || 1) * mb[3]));
+}
+function maskCrop(i, ov, main) {
+  const z = fmClampZoom(+ov.zoom || 1);
+  return `<div class="mcrop-wrap mt" data-mcrop="${i}" data-aspect="${lensAspect(main)}">
+    <div class="small"><b>✂️ Cadrage dans le masque</b> <span class="muted">— fais glisser l'image, zoome avec la réglette ou deux doigts</span></div>
+    <div class="mcrop-row">
+      <div class="mcrop"><img src="/api/projects/${P.id}/clips/${ov.clip_id}/frame?t=${(+ov.offset || 0).toFixed(2)}&w=640" alt="" draggable="false"><div class="mcrop-box"></div></div>
+      <div class="mcrop-side"><div class="small muted">Dans le verre :</div><canvas class="mcrop-lens" width="240" height="120"></canvas></div>
+    </div>
+    <div class="row gap mt"><button class="btn small ghost" data-mczoom="-1" aria-label="Dézoomer">−</button>
+      <input type="range" class="mcrop-zoom" min="0.4" max="4" step="0.05" value="${z}" style="flex:1">
+      <button class="btn small ghost" data-mczoom="1" aria-label="Zoomer">+</button><b class="mcrop-zv small">×${z.toFixed(1)}</b>
+      <button class="btn small ghost" data-mcreset>Recentrer</button></div>
+  </div>`;
+}
+
+function bindMaskCrops() {
+  $$("[data-mcrop]").forEach(w => {
+    const i = +w.dataset.mcrop, A = +w.dataset.aspect;
+    const box = $(".mcrop-box", w), img = $(".mcrop img", w), area = $(".mcrop", w), lens = $(".mcrop-lens", w);
+    const zIn = $(".mcrop-zoom", w), zv = $(".mcrop-zv", w);
+    const ov0 = (P.shots[i].slot || {}).overlay || {};
+    const st = { x: ov0.x ?? 0.5, y: ov0.y ?? 0.5, zoom: fmClampZoom(+ov0.zoom || 1) };
+    lens.height = Math.round(lens.width / A);
+    const geo = () => { // même calcul que le rendu (_crop_box)
+      const IW = img.naturalWidth, IH = img.naturalHeight;
+      if (!IW) return null;
+      let cw, ch;
+      if (IW / IH > A) { ch = IH; cw = IH * A; } else { cw = IW; ch = IW / A; }
+      cw /= st.zoom; ch /= st.zoom;
+      const cl = (v, s, f) => Math.min(Math.max(v, Math.min(s / 2, f - s / 2)), Math.max(s / 2, f - s / 2));
+      return { IW, IH, cw, ch, cx: cl(st.x * IW, cw, IW), cy: cl(st.y * IH, ch, IH) };
+    };
+    const draw = () => {
+      const g = geo(); if (!g) return;
+      box.style.left = ((g.cx - g.cw / 2) / g.IW * 100) + "%"; box.style.top = ((g.cy - g.ch / 2) / g.IH * 100) + "%";
+      box.style.width = (g.cw / g.IW * 100) + "%"; box.style.height = (g.ch / g.IH * 100) + "%";
+      const c = lens.getContext("2d");
+      c.fillStyle = "#000"; c.fillRect(0, 0, lens.width, lens.height);
+      if (st.zoom < 1) { // bords : la même image floutée, comme dans le rendu
+        c.filter = "blur(4px) brightness(0.65)";
+        const s = Math.max(lens.width / g.IW, lens.height / g.IH);
+        c.drawImage(img, (lens.width - g.IW * s) / 2, (lens.height - g.IH * s) / 2, g.IW * s, g.IH * s);
+        c.filter = "none";
+      }
+      const k = lens.width / g.cw;
+      c.drawImage(img, (0 - (g.cx - g.cw / 2)) * k, (0 - (g.cy - g.ch / 2)) * k, g.IW * k, g.IH * k);
+      zIn.value = st.zoom; zv.textContent = "×" + st.zoom.toFixed(1);
+    };
+    let saveTimer = 0;
+    const save = () => {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        const ov = { ...((P.shots[i].slot || {}).overlay || {}), x: +st.x.toFixed(4), y: +st.y.toFixed(4), zoom: +st.zoom.toFixed(3) };
+        patchShot(i, { overlay: ov }, true);
+      }, 400);
+    };
+    const setZoom = z => { st.zoom = fmClampZoom(z); draw(); };
+    img.addEventListener("load", draw);
+    if (img.complete) draw();
+    area.style.touchAction = "none";
+    const touches = new Map();
+    let drag = null, pinch = null;
+    const spread = () => { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+    area.addEventListener("pointerdown", e => {
+      e.preventDefault(); area.setPointerCapture(e.pointerId);
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.size === 2) { drag = null; pinch = { d: spread(), z: st.zoom }; return; }
+      drag = { x: e.clientX, y: e.clientY, sx: st.x, sy: st.y };
+    });
+    area.addEventListener("pointermove", e => {
+      if (!touches.has(e.pointerId)) return;
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && touches.size === 2) { setZoom(pinch.z * spread() / Math.max(1, pinch.d)); return; }
+      if (!drag) return;
+      const r = area.getBoundingClientRect(); // on fait glisser le cadre sur l'image
+      st.x = Math.min(1, Math.max(0, drag.sx + (e.clientX - drag.x) / r.width));
+      st.y = Math.min(1, Math.max(0, drag.sy + (e.clientY - drag.y) / r.height));
+      draw();
+    });
+    const up = e => {
+      touches.delete(e.pointerId);
+      if (touches.size < 2) pinch = null;
+      if (!touches.size) { drag = null; save(); }
+    };
+    area.addEventListener("pointerup", up);
+    area.addEventListener("pointercancel", up);
+    area.addEventListener("wheel", e => { e.preventDefault(); setZoom(st.zoom * (e.deltaY < 0 ? 1.08 : 1 / 1.08)); save(); }, { passive: false });
+    zIn.addEventListener("input", () => setZoom(+zIn.value));
+    zIn.addEventListener("change", save);
+    $$("[data-mczoom]", w).forEach(b => b.addEventListener("click", () => { setZoom(st.zoom * (+b.dataset.mczoom > 0 ? 1.15 : 1 / 1.15)); save(); }));
+    $("[data-mcreset]", w).addEventListener("click", () => { st.x = 0.5; st.y = 0.5; st.zoom = 1; draw(); save(); });
+  });
+}
+
 function bindMaskTimelines() {
   $$("[data-mtl]").forEach(w => {
     const i = +w.dataset.mtl, total = +w.dataset.total, base = +w.dataset.off, len = +w.dataset.len;
@@ -387,7 +488,7 @@ function renderShots() {
           <label class="check" title="Pendant la fin du plan, la personne de la vidéo est détourée et dépasse du masque"><input type="checkbox" data-ovx="popout" data-i="${i}" ${ov.popout ? "checked" : ""}> 🏂 La personne sort du masque à la fin</label>
           ${ov.popout ? `<select data-ovx="popout_len" data-i="${i}">${[0.3, 0.5, 0.8, 1.2].map(v => `<option value="${v}" ${+ov.popout === v ? "selected" : ""}>${v} s</option>`).join("")}</select>` : ""}
         </div>` : ""}
-        ${ov.clip_id && P.clips[ov.clip_id] ? maskTimeline(i, sh, ov) : ""}
+        ${ov.clip_id && P.clips[ov.clip_id] ? maskTimeline(i, sh, ov) + maskCrop(i, ov, clip) : ""}
         <div class="muted small mt">Astuce : sélectionne plusieurs vidéos d'un coup, elles se placent une par plan (plan ${i + 1}, ${i + 2}…).</div>
         <details class="mt" ${(ov.burst || []).length ? "open" : ""}><summary><b>⚡ Rafale dans le masque</b> <span class="muted small">— plein de photos/vidéos qui défilent très vite dans les verres</span></summary>
           <div class="row gap wrap small mt">
@@ -477,6 +578,7 @@ function placePicked(i, e) {
 
 function bindShots() {
   bindMaskTimelines();
+  bindMaskCrops();
   $$(".shot").forEach(el => {
     const i = +el.dataset.i;
     el.addEventListener("click", e => {
