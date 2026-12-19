@@ -756,11 +756,19 @@ function fmDraw() {
   const [IW, IH] = dim(vi), a = L.w / L.h;
   let cw, ch;
   if (IW / IH > a) { ch = IH; cw = IH * a; } else { cw = IW; ch = IW / a; }
-  const z = Math.max(1, +FM.ov.zoom); cw /= z; ch /= z;
-  const ccx = Math.min(Math.max(FM.ov.x * IW, cw / 2), IW - cw / 2), ccy = Math.min(Math.max(FM.ov.y * IH, ch / 2), IH - ch / 2);
+  const z = fmClampZoom(+FM.ov.zoom); cw /= z; ch /= z;
+  // même calcul que le rendu : sous ×1, la vidéo entière est visible et se déplace dans le verre
+  const clampC = (v, size, full) => { const lo = Math.min(size / 2, full - size / 2), hi = Math.max(size / 2, full - size / 2); return Math.min(Math.max(v, lo), hi); };
+  const ccx = clampC(FM.ov.x * IW, cw, IW), ccy = clampC(FM.ov.y * IH, ch, IH);
   FM.lens = L; FM.crop = { cw, ch, IW, IH, ccx, ccy };
   const off = document.createElement("canvas"); off.width = Math.max(1, L.w); off.height = Math.max(1, L.h);
   const og = off.getContext("2d");
+  if (z < 1) { // fond flou (comme le rendu), puis la vidéo entière par-dessus
+    og.filter = "blur(6px) brightness(0.65)";
+    const sc = Math.max(off.width / IW, off.height / IH);
+    og.drawImage(vi, (off.width - IW * sc) / 2, (off.height - IH * sc) / 2, IW * sc, IH * sc);
+    og.filter = "none";
+  }
   og.drawImage(vi, ccx - cw / 2, ccy - ch / 2, cw, ch, 0, 0, off.width, off.height);
   og.globalCompositeOperation = "destination-in";
   if (mb && FM.mask && FM.mask.complete) og.drawImage(FM.mask, 0, 0, off.width, off.height);
@@ -776,10 +784,26 @@ function fmDraw() {
   g.drawImage(off, L.x, L.y);
 }
 
+const fmClampZoom = z => Math.min(4, Math.max(0.4, z || 1));
+function fmSetZoom(z) {
+  FM.ov.zoom = fmClampZoom(z);
+  $("#fmZoom").value = FM.ov.zoom; $("#fmZoomV").textContent = "×" + FM.ov.zoom.toFixed(1); fmDraw();
+}
+
 function frameEvents() {
   const c = $("#fmCanvas");
-  c.addEventListener("pointerdown", e => { e.preventDefault(); FM.drag = { x: e.clientX, y: e.clientY, ox: FM.ov.x, oy: FM.ov.y }; fmDraw(); });
+  c.style.touchAction = "none"; // les doigts déplacent / zooment l'image au lieu de faire défiler la page
+  const touches = new Map(); // doigts posés, pour le zoom à deux doigts
+  const spread = () => { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  c.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 2) { FM.drag = null; FM.pinch = { d: spread(), z: FM.ov.zoom }; fmDraw(); return; }
+    FM.drag = { x: e.clientX, y: e.clientY, ox: FM.ov.x, oy: FM.ov.y }; fmDraw();
+  });
   window.addEventListener("pointermove", e => {
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (FM.pinch && touches.size === 2) { fmSetZoom(FM.pinch.z * spread() / Math.max(1, FM.pinch.d)); return; }
     if (!FM.drag || !FM.crop || !FM.lens) return;
     const r = c.getBoundingClientRect(), ratio = c.width / r.width;
     const per = FM.crop.cw / FM.lens.w; // pixels de la vidéo incrustée par pixel d'écran
@@ -787,13 +811,20 @@ function frameEvents() {
     FM.ov.y = Math.min(1, Math.max(0, FM.drag.oy - (e.clientY - FM.drag.y) * ratio * per / FM.crop.IH));
     fmDraw();
   });
-  window.addEventListener("pointerup", () => { if (FM.drag) { FM.drag = null; fmDraw(); } });
+  const up = e => {
+    touches.delete(e.pointerId);
+    if (touches.size < 2) FM.pinch = null;
+    if (FM.drag) { FM.drag = null; fmDraw(); }
+  };
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+  $("#fmZoomIn").addEventListener("click", () => fmSetZoom(FM.ov.zoom * 1.15));
+  $("#fmZoomOut").addEventListener("click", () => fmSetZoom(FM.ov.zoom / 1.15));
   c.addEventListener("wheel", e => {
     e.preventDefault();
-    FM.ov.zoom = Math.min(4, Math.max(1, FM.ov.zoom * (e.deltaY < 0 ? 1.08 : 1 / 1.08)));
-    $("#fmZoom").value = FM.ov.zoom; $("#fmZoomV").textContent = "×" + FM.ov.zoom.toFixed(1); fmDraw();
+    fmSetZoom(FM.ov.zoom * (e.deltaY < 0 ? 1.08 : 1 / 1.08));
   }, { passive: false });
-  $("#fmZoom").addEventListener("input", e => { FM.ov.zoom = +e.target.value; $("#fmZoomV").textContent = "×" + FM.ov.zoom.toFixed(1); fmDraw(); });
+  $("#fmZoom").addEventListener("input", e => fmSetZoom(+e.target.value));
   $("#fmOff").addEventListener("input", e => {
     FM.ov.offset = +e.target.value; $("#fmOffV").textContent = FM.ov.offset.toFixed(1) + " s";
     clearTimeout(fmOffTimer); fmOffTimer = setTimeout(() => { FM.imgIns = fmImage(FM.insId, FM.ov.offset, 1280); }, 120);

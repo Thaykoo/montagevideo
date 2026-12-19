@@ -246,18 +246,44 @@ def _mask(w, h, shape, feather):
     return m[..., None]
 
 
-def _frame(img, w, h, fx=0.5, fy=0.5, zoom=1.0):
-    """Découpe dans img la partie choisie (centre fx, fy en 0-1, zoom >= 1) au format w x h."""
-    ih, iw = img.shape[:2]
+ZOOM_MIN, ZOOM_MAX = 0.4, 4.0  # sous ×1 : vidéo dézoomée, le reste du verre est la même vidéo floutée
+
+
+def _crop_box(iw, ih, w, h, fx, fy, zoom):
+    """Fenêtre (largeur, hauteur, centre) prise dans l'image pour remplir w x h. Avec un zoom < 1,
+    la fenêtre est plus grande que l'image : l'image entière est visible et peut se déplacer dedans."""
     a = w / max(h, 1)
     if iw / ih > a:
         ch, cw = ih, ih * a
     else:
         cw, ch = iw, iw / a
-    z = max(1.0, float(zoom))
+    z = min(ZOOM_MAX, max(ZOOM_MIN, float(zoom)))
     cw, ch = cw / z, ch / z
-    cx = min(max(fx * iw, cw / 2), iw - cw / 2)
-    cy = min(max(fy * ih, ch / 2), ih - ch / 2)
+    lo, hi = sorted((cw / 2, iw - cw / 2))
+    cx = min(max(fx * iw, lo), hi)
+    lo, hi = sorted((ch / 2, ih - ch / 2))
+    cy = min(max(fy * ih, lo), hi)
+    return cw, ch, cx, cy
+
+
+def _blur_bg(img, w, h):
+    """Fond flou et un peu assombri fait avec la même image (pour les bords d'une vidéo dézoomée)."""
+    small = _cover(img, max(8, w // 6), max(8, h // 6))
+    small = cv2.GaussianBlur(small, (0, 0), 2.5)
+    return (cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR) * 0.65).astype(np.uint8)
+
+
+def _frame(img, w, h, fx=0.5, fy=0.5, zoom=1.0):
+    """Découpe dans img la partie choisie (centre fx, fy en 0-1, zoom 0,4 à 4) au format w x h."""
+    ih, iw = img.shape[:2]
+    cw, ch, cx, cy = _crop_box(iw, ih, w, h, fx, fy, zoom)
+    if cw > iw + 0.5 or ch > ih + 0.5:  # dézoomé : vidéo entière posée sur son fond flou
+        s = w / cw
+        M = np.float32([[s, 0, -s * (cx - cw / 2)], [0, s, -s * (cy - ch / 2)]])
+        fg = cv2.warpAffine(img, M, (w, h), flags=cv2.INTER_AREA, borderMode=cv2.BORDER_CONSTANT)
+        valid = cv2.warpAffine(np.ones((ih, iw), np.float32), M, (w, h), flags=cv2.INTER_LINEAR)[..., None]
+        bg = _blur_bg(img, w, h)
+        return (fg * valid + bg * (1 - valid)).astype(np.uint8)
     x0, y0 = int(round(cx - cw / 2)), int(round(cy - ch / 2))
     crop = img[max(0, y0):max(0, y0) + max(1, int(round(ch))), max(0, x0):max(0, x0) + max(1, int(round(cw)))]
     return cv2.resize(crop, (w, h), interpolation=cv2.INTER_AREA if crop.shape[1] > w else cv2.INTER_CUBIC)
@@ -452,27 +478,24 @@ def _frame_affine(img, w, h, fx=0.5, fy=0.5, zoom=1.0):
     """Mêmes réglages que _frame, mais renvoie l'échelle et l'origine du cadrage pour pouvoir
     prendre une zone PLUS GRANDE que le verre avec exactement le même cadrage."""
     ih, iw = img.shape[:2]
-    a = w / max(h, 1)
-    if iw / ih > a:
-        ch, cw = ih, ih * a
-    else:
-        cw, ch = iw, iw / a
-    z = max(1.0, float(zoom))
-    cw, ch = cw / z, ch / z
-    cx = min(max(fx * iw, cw / 2), iw - cw / 2)
-    cy = min(max(fy * ih, ch / 2), ih - ch / 2)
+    cw, ch, cx, cy = _crop_box(iw, ih, w, h, fx, fy, zoom)
     return w / cw, cx - cw / 2, cy - ch / 2
 
 
-def _frame_ext(img, w, h, fx, fy, zoom, l, t, r, b):
+def _frame_ext(img, w, h, fx, fy, zoom, l, t, r, b, fill=False):
     """Image incrustée pour une zone qui déborde du verre de l, t, r, b pixels (même cadrage).
-    Renvoie (image, validité 0-1)."""
+    Renvoie (image, validité 0-1). fill : ce qui est hors de la vidéo (dézoom) devient un fond flou."""
     s, ox, oy = _frame_affine(img, w, h, fx, fy, zoom)
     M = np.float32([[s, 0, l - s * ox], [0, s, t - s * oy]])
     size = (int(w + l + r), int(h + t + b))
     out = cv2.warpAffine(img, M, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
     valid = cv2.warpAffine(np.ones(img.shape[:2], np.float32), M, size, flags=cv2.INTER_LINEAR,
                            borderMode=cv2.BORDER_CONSTANT)
+    if fill and float(zoom) < 1.0:
+        bg = _blur_bg(img, size[0], size[1])
+        v = valid[..., None]
+        out = (out * v + bg * (1 - v)).astype(np.uint8)
+        valid = np.ones_like(valid)
     return out, valid
 
 
@@ -575,7 +598,7 @@ def composite(main_path, start, duration, track_npz, insert_path, insert_offset,
             # ---- 1) la vidéo dans le verre
             if hist is not None:
                 el, et = int(rw * 0.35), int(rh * 0.6)
-                patch, valid = _frame_ext(ins, rw, rh, fx, fy, fz, el, et, el, et)
+                patch, valid = _frame_ext(ins, rw, rh, fx, fy, fz, el, et, el, et, fill=True)
                 gx0, gy0 = x0 - el, y0 - et
                 X0, Y0 = max(0, gx0), max(0, gy0)
                 X1, Y1 = min(W, gx0 + patch.shape[1]), min(H, gy0 + patch.shape[0])

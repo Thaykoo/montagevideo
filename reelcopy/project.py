@@ -335,13 +335,13 @@ def update_shot(pid, i, data):
                                    "burst_interval": min(0.5, max(0.03, float(ov.get("burst_interval") or 0.067))),
                                    "x": min(1.0, max(0.0, float(ov.get("x", 0.5)))),
                                    "y": min(1.0, max(0.0, float(ov.get("y", 0.5)))),
-                                   "zoom": min(4.0, max(1.0, float(ov.get("zoom", 1.0))))}
+                                   "zoom": min(4.0, max(0.4, float(ov.get("zoom", 1.0))))}
                 _keep_overlay_opts(slot["overlay"], ov, old_ov)
             elif ov.get("clip_id") in p["clips"]:
                 slot["overlay"] = {"clip_id": ov["clip_id"], "offset": float(ov.get("offset") or 0.0),
                                    "x": min(1.0, max(0.0, float(ov.get("x", 0.5)))),
                                    "y": min(1.0, max(0.0, float(ov.get("y", 0.5)))),
-                                   "zoom": min(4.0, max(1.0, float(ov.get("zoom", 1.0))))}
+                                   "zoom": min(4.0, max(0.4, float(ov.get("zoom", 1.0))))}
                 _keep_overlay_opts(slot["overlay"], ov, old_ov)
             else:
                 slot.pop("overlay", None)

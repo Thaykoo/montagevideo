@@ -172,7 +172,8 @@
       et choisis le moment de la vidéo avec le curseur « Moment ». ▶ pour voir le passage en mouvement.</p>
     <div class="frame-stage"><canvas id="fmCanvas" width="640" height="420"></canvas></div>
     <div class="grid2 mt">
-      <div class="field"><label>Zoom <b id="fmZoomV">×1.0</b></label><input type="range" id="fmZoom" min="1" max="4" step="0.05" value="1"></div>
+      <div class="field"><label>Zoom <b id="fmZoomV">×1.0</b></label><div class="row gap"><button class="btn small ghost" id="fmZoomOut" type="button" aria-label="Dézoomer">−</button><input type="range" id="fmZoom" min="0.4" max="4" step="0.05" value="1" style="flex:1"><button class="btn small ghost" id="fmZoomIn" type="button" aria-label="Zoomer">+</button></div>
+        <div class="small muted">Sur téléphone : écarte ou pince deux doigts sur l'image.</div></div>
       <div class="field"><label>Moment de la vidéo : <b id="fmOffV">0.0 s</b></label><input type="range" id="fmOff" min="0" max="1" step="0.04" value="0"></div>
     </div>
     <div class="row gap">
