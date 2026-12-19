@@ -1,0 +1,22 @@
+# environnement Python
+.venv/
+__pycache__/
+*.pyc
+
+# données personnelles : vidéos, photos, projets et rendus
+projets/
+videorush/
+*.mp4
+*.mov
+*.MOV
+*.HEIC
+*.heic
+reelcopy.log
+
+# gros modèle téléchargé automatiquement au premier usage
+models/isnet-general-use.onnx
+models/*.part
+
+# outils de l'éditeur
+.github/
+.vscode/

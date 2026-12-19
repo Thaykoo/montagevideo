@@ -1,0 +1,9 @@
+flask>=3.0
+numpy>=1.26
+opencv-python-headless>=4.8
+imageio-ffmpeg>=0.5
+pillow>=10
+pillow-heif>=0.16
+onnxruntime>=1.17
+opencv-contrib-python>=4.8
+mediapipe>=0.10
