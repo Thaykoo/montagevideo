@@ -20,3 +20,6 @@ models/*.part
 # outils de l'éditeur
 .github/
 .vscode/
+
+# code d'accès pour le téléphone (secret)
+.code_acces

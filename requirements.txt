@@ -7,3 +7,4 @@ pillow-heif>=0.16
 onnxruntime>=1.17
 opencv-contrib-python>=4.8
 mediapipe>=0.10
+qrcode>=7.4

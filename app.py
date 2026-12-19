@@ -1,10 +1,14 @@
-"""ReelCopy — serveur local. Lancer avec ./lancer.sh puis ouvrir http://127.0.0.1:5077"""
+"""ReelCopy — serveur local. Lancer avec ./lancer.sh puis ouvrir http://127.0.0.1:5077
+Accessible aussi depuis un téléphone sur le même Wi-Fi (bouton « 📱 Téléphone »), protégé par un code."""
 import os
+import secrets
+import socket
+import subprocess
 import sys
 import webbrowser
 from threading import Timer
 
-from flask import Flask, Response, abort, jsonify, request, send_from_directory
+from flask import Flask, Response, abort, jsonify, make_response, redirect, request, send_from_directory
 
 from reelcopy import project as P
 from reelcopy import renderer
@@ -12,6 +16,48 @@ from reelcopy import renderer
 HERE = os.path.dirname(os.path.abspath(__file__))
 app = Flask(__name__, static_folder=os.path.join(HERE, "static"), static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 ** 3  # 4 Go
+
+
+PORT = int(os.environ.get("PORT", 5077))
+LAN = os.environ.get("REELCOPY_LAN", "1") != "0"   # REELCOPY_LAN=0 : accessible seulement depuis cet ordinateur
+CODE_FILE = os.path.join(HERE, ".code_acces")
+
+
+def access_code():
+    """Code secret demandé aux appareils autres que cet ordinateur (créé au premier lancement)."""
+    if not os.path.exists(CODE_FILE):
+        with open(CODE_FILE, "w") as f:
+            f.write(secrets.token_urlsafe(9))
+        os.chmod(CODE_FILE, 0o600)
+    return open(CODE_FILE).read().strip()
+
+
+def lan_ip():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("10.255.255.255", 1))  # aucun paquet envoyé : sert juste à trouver l'adresse sur le Wi-Fi
+            return s.getsockname()[0]
+        except OSError:
+            return "127.0.0.1"
+
+
+def phone_url():
+    return f"http://{lan_ip()}:{PORT}/?code={access_code()}"
+
+
+@app.before_request
+def check_access():
+    if request.remote_addr in ("127.0.0.1", "::1"):
+        return None
+    code = access_code()
+    if request.args.get("code") == code:  # lien du QR code : on retient l'appareil
+        resp = make_response(redirect(request.path))
+        resp.set_cookie("reelcopy", code, max_age=10 * 365 * 86400, samesite="Lax", httponly=True)
+        return resp
+    if request.cookies.get("reelcopy") == code:
+        return None
+    return Response("<h2 style='font-family:sans-serif'>ReelCopy : scanne le QR code du bouton « 📱 Téléphone » "
+                    "sur l'ordinateur pour te connecter.</h2>", 403)
 
 
 def err(msg, code=400):
@@ -40,6 +86,62 @@ def on_error(e):
 @app.get("/")
 def index():
     return send_from_directory(app.static_folder, "index.html")
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return jsonify({
+        "name": "ReelCopy", "short_name": "ReelCopy", "lang": "fr",
+        "description": "Refais n'importe quelle vidéo avec tes propres clips",
+        "start_url": "/", "scope": "/", "display": "standalone", "orientation": "portrait",
+        "background_color": "#0f1115", "theme_color": "#0f1115",
+        "icons": [{"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},
+                  {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}],
+    })
+
+
+@app.get("/sw.js")
+def service_worker():
+    return send_from_directory(app.static_folder, "sw.js", mimetype="application/javascript", max_age=0)
+
+
+@app.get("/api/phone")
+def phone():
+    """Lien et QR code pour ouvrir ReelCopy sur le téléphone."""
+    if not LAN:
+        return jsonify({"lan": False})
+    import io
+
+    import qrcode
+    import qrcode.image.svg
+
+    url = phone_url()
+    buf = io.BytesIO()
+    qrcode.make(url, image_factory=qrcode.image.svg.SvgPathImage, border=1).save(buf)
+    svg = buf.getvalue().decode()
+    return jsonify({"lan": True, "url": url, "qr": svg[svg.find("<svg"):]})
+
+
+def git(*args):
+    return subprocess.run(["git", *args], cwd=HERE, capture_output=True, text=True, timeout=120)
+
+
+@app.post("/api/update")
+def update():
+    """Récupère la dernière version publiée sur GitHub puis redémarre (les projets ne bougent pas)."""
+    if not os.path.isdir(os.path.join(HERE, ".git")):
+        return err("Ce dossier n'est pas relié à GitHub")
+    before = git("rev-parse", "HEAD").stdout.strip()
+    r = git("pull", "--ff-only", "origin", "main")
+    if r.returncode:
+        return err("Mise à jour impossible : " + (r.stderr or r.stdout).strip()[-400:])
+    after = git("rev-parse", "HEAD").stdout.strip()
+    if before == after:
+        return jsonify({"changed": False})
+    if git("diff", "--name-only", before, after).stdout.split().count("requirements.txt"):
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", "requirements.txt"], cwd=HERE)
+    Timer(0.8, lambda: os.execv(sys.executable, [sys.executable, *sys.argv])).start()
+    return jsonify({"changed": True, "version": after[:7]})
 
 
 @app.get("/api/projects")
@@ -273,9 +375,9 @@ def files(pid, path):
 
 
 if __name__ == "__main__":
-    import socket
 
-    port = int(os.environ.get("PORT", 5077))
+
+    port = PORT
     url = f"http://127.0.0.1:{port}"
     with socket.socket() as sock:
         if sock.connect_ex(("127.0.0.1", port)) == 0:  # déjà lancé : on ouvre juste la page
@@ -283,9 +385,11 @@ if __name__ == "__main__":
             webbrowser.open(url)
             sys.exit(0)
     print(f"\n  ReelCopy est lancé → {url}\n  Laisse cette fenêtre ouverte pendant que tu l'utilises.\n  Pour arrêter : ferme cette fenêtre (ou Ctrl+C).\n")
+    if LAN:
+        print(f"  Sur ton téléphone (même Wi-Fi) → {phone_url()}\n")
     import threading
 
     threading.Thread(target=P.ensure_web_proxies, daemon=True).start()
     if "--no-browser" not in sys.argv:
         Timer(1.2, lambda: webbrowser.open(url)).start()
-    app.run(host="127.0.0.1", port=port, threaded=True, debug=False)
+    app.run(host="0.0.0.0" if LAN else "127.0.0.1", port=port, threaded=True, debug=False)
