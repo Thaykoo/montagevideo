@@ -657,7 +657,7 @@ def composite(main_path, start, duration, track_npz, insert_path, insert_offset,
                 lens_patch = 1 - (1 - base) * (1 - lens_patch) if blend == "screen" else lens_patch * 0.82 + base * 0.18
             _paste(out, lens_patch, mo, ox, oy)
             # ---- 2) la personne sort du verre (fin du plan)
-            if popout and popout_big and tr >= duration - popout:
+            if popout and tr >= duration - popout:  # détourage net (haute définition), même taille sauf « en grand »
                 # détourage en plus grande définition (k fois l'échelle du verre) pour rester net en grand
                 k = 3
                 el, et = int(rw * 1.0), int(rh * 2.6)
@@ -684,14 +684,17 @@ def composite(main_path, start, duration, track_npz, insert_path, insert_offset,
                 if len(xs) > 20:
                     if pop_ref is None:  # taille et départ fixés sur la 1re image : pas de tremblement
                         bw_, bh_ = (xs.max() - xs.min() + 1) / k, (ys.max() - ys.min() + 1) / k
-                        S = max(1.0, min(0.82 * H / bh_, 0.9 * W / bw_, 12.0))
+                        S = max(1.0, min(0.82 * H / bh_, 0.9 * W / bw_, 12.0)) if popout_big else 1.0
                         c0 = (x0 - el + (xs.min() + xs.max()) / 2 / k, y0 - et + (ys.min() + ys.max()) / 2 / k)
                         pop_ref = (S, c0)
                     S, c0 = pop_ref
                     q = min(1.0, (tr - (duration - popout)) / max(popout * 0.7, 1e-3))
                     e = 1 - (1 - q) ** 3  # grandit vite puis se pose : on le voit en entier
                     s = 1 + (S - 1) * e
-                    c = (c0[0] + (W / 2 - c0[0]) * e, c0[1] + (H * 0.5 - c0[1]) * e)
+                    if popout_big:
+                        c = (c0[0] + (W / 2 - c0[0]) * e, c0[1] + (H * 0.5 - c0[1]) * e)
+                    else:  # même taille, même place : la personne suit son mouvement dans la vidéo
+                        c = (x0 - el + (xs.min() + xs.max()) / 2 / k, y0 - et + (ys.min() + ys.max()) / 2 / k)
                     m = int(0.04 * max(big.shape[:2]))
                     X0, Y0 = max(0, xs.min() - m), max(0, ys.min() - m)
                     X1, Y1 = min(big.shape[1], xs.max() + m + 1), min(big.shape[0], ys.max() + m + 1)
@@ -703,7 +706,7 @@ def composite(main_path, start, duration, track_npz, insert_path, insert_offset,
                     pcx = ((xs.min() + xs.max()) / 2 - X0) * s / k
                     pcy = ((ys.min() + ys.max()) / 2 - Y0) * s / k
                     _paste(out, patch, np.clip(pa, 0, 1), int(round(c[0] - pcx)), int(round(c[1] - pcy)))
-            elif popout and tr >= duration - popout:
+            elif False:  # ancien détourage basse définition (remplacé par celui du dessus)
                 el, et = int(rw * 1.0), int(rh * 2.6)
                 big, valid = _frame_ext(ins, rw, rh, fx, fy, fz, el, et, el, et)
                 sw = 256
