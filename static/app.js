@@ -225,6 +225,9 @@ function clipOptions(selected, emptyLabel = "— choisir une vidéo —") {
 const TRANS = { cut: "Coupe franche", dissolve: "Fondu enchaîné", flash: "Flash blanc", dip_black: "Flash noir" };
 const FILTERS = { auto: "Copier le look de l'original", none: "Aucun filtre", bw: "Noir & blanc", negative: "Négatif", negative_bw: "Négatif N&B" };
 
+// vitesse la plus rapide (au centième) pour que toute la vidéo couvre la durée du plan
+const fitSpeed = (clip, sh) => Math.max(0.25, Math.floor((clip.duration / sh.duration) * 100) / 100);
+
 function renderShots() {
   $("#shotCount").textContent = `(${P.shots.length})`;
   const html = P.shots.map((sh, i) => {
@@ -250,7 +253,8 @@ function renderShots() {
           <div class="field"><label>Début dans ta vidéo : <b class="offv">${f2(+slot.offset || 0)} s</b> → ${f2((+slot.offset || 0) + need)} s</label>
             <input type="range" data-k="offset" data-i="${i}" min="0" max="${maxOff.toFixed(2)}" step="0.04" value="${(+slot.offset || 0).toFixed(2)}" ${maxOff <= 0 ? "disabled" : ""}></div>
           <button class="btn small ghost" data-play="${i}">▶ Voir ce passage</button>
-          ${short ? `<div class="warn">⚠ Ta vidéo est trop courte (${f2(clip.duration)} s pour ${f2(need)} s) : la dernière image sera figée.</div>` : ""}
+          ${short ? `<div class="warn">⚠ Ta vidéo est trop courte (${f2(clip.duration)} s pour ${f2(need)} s) : la dernière image sera figée.
+            <button class="btn small" data-fitspeed="${i}">🐢 Ralentir pour qu'elle suffise (×${fitSpeed(clip, sh)})</button></div>` : ""}
         </div></div>`;
     } else if (r.clip_id && r.auto === "overlay") {
       slotHtml = `<div class="slot-auto">👓↪ <b>Plongée dans le masque</b> : la vidéo qui était dans les lunettes au plan ${i} continue ici en plein écran
@@ -413,6 +417,10 @@ function bindShots() {
   $$("[data-seek]").forEach(el => el.addEventListener("click", () => selectShot(+el.dataset.seek, true)));
   $$("[data-zone]").forEach(b => b.addEventListener("click", () => openZone(b.dataset.zone)));
   $$("[data-k2]").forEach(b => b.addEventListener("click", () => patchShot(+b.dataset.i, { [b.dataset.k2]: b.dataset.v || null })));
+  $$("[data-fitspeed]").forEach(b => b.addEventListener("click", () => {
+    const i = +b.dataset.fitspeed, sh = P.shots[i], clip = P.clips[(sh.slot || {}).clip_id];
+    if (clip) patchShot(i, { speed: fitSpeed(clip, sh), offset: 0 }, true);
+  }));
   $$("[data-strobefx]").forEach(c => c.addEventListener("change", () => {
     const sh = P.shots[+c.dataset.i], n = Math.max(2, Math.round(sh.duration / 0.07));
     patchShot(+c.dataset.i, { effects: { strobe: c.checked ? { interval: 0.07, count: n, cutout: true, subject_bw: false } : null } }, true);
