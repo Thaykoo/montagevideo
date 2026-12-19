@@ -209,6 +209,7 @@ function renderClips() {
     el.addEventListener("dragstart", e => e.dataTransfer.setData("text/clip", el.dataset.cid));
     el.addEventListener("click", async e => {
       const act = e.target.dataset.act, cid = el.dataset.cid;
+      if (!act) return pickClip(cid);
       if (act === "del") {
         if (!confirm("Retirer cette vidéo du projet ?")) return;
         setProject(await api("DELETE", `/api/projects/${P.id}/clips/${cid}`));
@@ -361,9 +362,32 @@ function renderShots() {
   bindShots();
 }
 
+// Sur téléphone : toucher une vidéo de la liste, puis toucher le plan (ou sa zone) où la mettre.
+let picked = null;
+function pickClip(cid) {
+  picked = picked === cid ? null : cid;
+  $$(".clip").forEach(el => el.classList.toggle("picked", el.dataset.cid === picked));
+  document.body.classList.toggle("picking", !!picked);
+  if (picked) toast("Touche maintenant le plan où la placer");
+}
+function placePicked(i, e) {
+  const cid = picked; pickClip(cid);
+  const sh = P.shots[i], main = P.clips[(sh.resolved || {}).clip_id];
+  if (e.target.closest(".ovbox") && main && main.zone) {
+    toast("→ placé dans la zone (lunettes) du plan " + (i + 1));
+    return patchShot(i, { overlay: { clip_id: cid, offset: 0 } });
+  }
+  toast("→ placé dans le plan " + (i + 1));
+  return patchShot(i, { clip_id: cid, offset: 0 });
+}
+
 function bindShots() {
   $$(".shot").forEach(el => {
     const i = +el.dataset.i;
+    el.addEventListener("click", e => {
+      if (!picked || e.target.closest("button, input, select, label, video")) return;
+      e.preventDefault(); e.stopPropagation(); placePicked(i, e);
+    }, true);
     el.addEventListener("dragover", e => { e.preventDefault(); el.classList.add("over"); });
     el.addEventListener("dragleave", () => el.classList.remove("over"));
     el.addEventListener("drop", async e => {
@@ -569,14 +593,14 @@ function drawZone(box) {
 function zoneEvents() {
   const c = $("#zoneCanvas");
   const pos = e => { const b = c.getBoundingClientRect(); return [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height]; };
-  c.addEventListener("mousedown", e => { cancelAnimationFrame(Z.raf); $("#zoneVideo").pause(); Z.drag = pos(e); });
-  window.addEventListener("mousemove", e => {
+  c.addEventListener("pointerdown", e => { e.preventDefault(); cancelAnimationFrame(Z.raf); $("#zoneVideo").pause(); Z.drag = pos(e); });
+  window.addEventListener("pointermove", e => {
     if (!Z.drag) return;
     const [x, y] = pos(e), [x0, y0] = Z.drag;
     Z.rect = [Math.max(0, Math.min(x, x0)), Math.max(0, Math.min(y, y0)), Math.min(1, Math.abs(x - x0)), Math.min(1, Math.abs(y - y0))];
     drawZone();
   });
-  window.addEventListener("mouseup", () => { Z.drag = null; });
+  window.addEventListener("pointerup", () => { Z.drag = null; });
   $("#zoneScrub").addEventListener("input", e => { $("#zoneVideo").currentTime = +e.target.value; });
   $("#zoneShape").addEventListener("change", () => drawZone());
   window.addEventListener("resize", () => !$("#zoneModal").classList.contains("hidden") && fitCanvas());
@@ -735,8 +759,8 @@ function fmDraw() {
 
 function frameEvents() {
   const c = $("#fmCanvas");
-  c.addEventListener("mousedown", e => { FM.drag = { x: e.clientX, y: e.clientY, ox: FM.ov.x, oy: FM.ov.y }; fmDraw(); });
-  window.addEventListener("mousemove", e => {
+  c.addEventListener("pointerdown", e => { e.preventDefault(); FM.drag = { x: e.clientX, y: e.clientY, ox: FM.ov.x, oy: FM.ov.y }; fmDraw(); });
+  window.addEventListener("pointermove", e => {
     if (!FM.drag || !FM.crop || !FM.lens) return;
     const r = c.getBoundingClientRect(), ratio = c.width / r.width;
     const per = FM.crop.cw / FM.lens.w; // pixels de la vidéo incrustée par pixel d'écran
@@ -744,7 +768,7 @@ function frameEvents() {
     FM.ov.y = Math.min(1, Math.max(0, FM.drag.oy - (e.clientY - FM.drag.y) * ratio * per / FM.crop.IH));
     fmDraw();
   });
-  window.addEventListener("mouseup", () => { if (FM.drag) { FM.drag = null; fmDraw(); } });
+  window.addEventListener("pointerup", () => { if (FM.drag) { FM.drag = null; fmDraw(); } });
   c.addEventListener("wheel", e => {
     e.preventDefault();
     FM.ov.zoom = Math.min(4, Math.max(1, FM.ov.zoom * (e.deltaY < 0 ? 1.08 : 1 / 1.08)));
@@ -862,12 +886,44 @@ function bind() {
     updatePlayhead();
     if (!cb.paused && Math.abs(ca.currentTime - cb.currentTime) > 0.12) ca.currentTime = cb.currentTime;
   });
+  $("#phoneBtn").addEventListener("click", openPhone);
+  $("#phoneClose").addEventListener("click", () => $("#phoneModal").classList.add("hidden"));
+  $("#updateBtn").addEventListener("click", updateApp);
   $("#quitBtn").addEventListener("click", async () => {
     if (!confirm("Arrêter ReelCopy ? (tes projets sont enregistrés)")) return;
     try { await api("POST", "/api/shutdown"); } catch (e) { }
     document.body.innerHTML = `<div class="hero"><h1>ReelCopy est arrêté</h1><p>Tu peux fermer cet onglet. Pour le relancer : double-clic sur l'icône ReelCopy.</p></div>`;
   });
 }
+
+async function openPhone() {
+  $("#phoneModal").classList.remove("hidden");
+  $("#phoneBody").innerHTML = `<p class="muted">Chargement…</p>`;
+  try {
+    const r = await api("GET", "/api/phone");
+    $("#phoneBody").innerHTML = r.lan
+      ? `<div class="qr">${r.qr}</div>
+         <p>1. Mets ton téléphone sur le <b>même Wi-Fi</b> que cet ordinateur.<br>
+            2. Scanne ce code avec l'appareil photo (ou ouvre <code>${esc(r.url)}</code>).<br>
+            3. Pour l'avoir comme une appli : menu du navigateur → <b>« Ajouter à l'écran d'accueil »</b>.</p>
+         <p class="muted small">Le code d'accès est dans le lien : ne le partage pas. L'ordinateur doit rester allumé avec ReelCopy lancé.</p>`
+      : `<p>L'accès depuis le téléphone est désactivé (lancé avec REELCOPY_LAN=0).</p>`;
+  } catch (e) { $("#phoneBody").innerHTML = `<p>${esc(e.message)}</p>`; }
+}
+async function updateApp() {
+  if (!confirm("Récupérer la dernière version de ReelCopy depuis GitHub et redémarrer ?")) return;
+  try {
+    const r = await api("POST", "/api/update");
+    if (!r.changed) return toast("ReelCopy est déjà à jour");
+    toast("Mise à jour installée, redémarrage…");
+    for (let k = 0; k < 60; k++) {
+      await new Promise(res => setTimeout(res, 1000));
+      try { await api("GET", "/api/projects"); return location.reload(); } catch (e) { }
+    }
+  } catch (e) { toast(e.message, true); }
+}
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => { });
 
 bind();
 const startHash = location.hash, m = startHash.match(/p=([\w-]+)/);
