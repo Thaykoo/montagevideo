@@ -1,0 +1,291 @@
+"""ReelCopy — serveur local. Lancer avec ./lancer.sh puis ouvrir http://127.0.0.1:5077"""
+import os
+import sys
+import webbrowser
+from threading import Timer
+
+from flask import Flask, Response, abort, jsonify, request, send_from_directory
+
+from reelcopy import project as P
+from reelcopy import renderer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+app = Flask(__name__, static_folder=os.path.join(HERE, "static"), static_url_path="/static")
+app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 ** 3  # 4 Go
+
+
+def err(msg, code=400):
+    return jsonify({"error": msg}), code
+
+
+def full(p):
+    resolved = renderer.resolve_slots(p["shots"], p["clips"])
+    for sh, r in zip(p["shots"], resolved):
+        sh["effect_labels"] = renderer.effect_labels(sh)
+        sh["resolved"] = r
+    p["font_ok"] = renderer.FONT is not None
+    return p
+
+
+@app.errorhandler(Exception)
+def on_error(e):
+    from werkzeug.exceptions import HTTPException
+
+    if isinstance(e, HTTPException):
+        return e
+    app.logger.exception(e)
+    return err(str(e), 500)
+
+
+@app.get("/")
+def index():
+    return send_from_directory(app.static_folder, "index.html")
+
+
+@app.get("/api/projects")
+def projects():
+    return jsonify(P.list_projects())
+
+
+@app.post("/api/projects")
+def create():
+    f = request.files.get("video")
+    if not f or not f.filename:
+        return err("Aucune vidéo reçue.")
+    p = P.create(request.form.get("name", "").strip(), f.filename, f.save)
+    jid = P.run_analysis(p["id"], float(request.form.get("sensitivity", 1.0)))
+    return jsonify({"id": p["id"], "job": jid})
+
+
+@app.get("/api/projects/<pid>")
+def get_project(pid):
+    try:
+        return jsonify(full(P.load(pid)))
+    except FileNotFoundError:
+        abort(404)
+
+
+@app.delete("/api/projects/<pid>")
+def delete_project(pid):
+    P.delete(pid)
+    return jsonify({"ok": True})
+
+
+@app.post("/api/projects/<pid>/duplicate")
+def duplicate(pid):
+    return jsonify(P.duplicate(pid))
+
+
+@app.post("/api/projects/<pid>/reanalyze")
+def reanalyze(pid):
+    s = float((request.json or {}).get("sensitivity", 1.0))
+    return jsonify({"job": P.run_analysis(pid, max(0.3, min(3.0, s)))})
+
+
+@app.patch("/api/projects/<pid>")
+def patch_project(pid):
+    data = request.json or {}
+    with P.lock(pid):
+        p = P.load(pid)
+        if "name" in data:
+            p["name"] = str(data["name"])[:120]
+        opts = p.setdefault("options", {})
+        for k in ("audio", "look_strength", "audio_offset", "format"):
+            if k in data:
+                opts[k] = data[k]
+        P.save(p)
+    return jsonify(full(p))
+
+
+@app.patch("/api/projects/<pid>/shots/<int:i>")
+def patch_shot(pid, i):
+    return jsonify(full(P.update_shot(pid, i, request.json or {})))
+
+
+@app.post("/api/projects/<pid>/shots/<int:i>/merge")
+def merge(pid, i):
+    try:
+        return jsonify(full(P.merge_with_next(pid, i)))
+    except ValueError as e:
+        return err(str(e))
+
+
+@app.post("/api/projects/<pid>/cut_music")
+def cut_music(pid):
+    try:
+        d = request.json or {}
+        return jsonify(full(P.cut_to_music(pid, d.get("every", 1), d.get("per", 0))))
+    except ValueError as e:
+        return err(str(e))
+
+
+@app.post("/api/projects/<pid>/split")
+def split(pid):
+    try:
+        return jsonify(full(P.split_at(pid, float((request.json or {})["time"]))))
+    except ValueError as e:
+        return err(str(e))
+
+
+@app.post("/api/projects/<pid>/clips")
+def add_clips(pid):
+    files = request.files.getlist("clips")
+    if not files:
+        return err("Aucun clip reçu.")
+    added = []
+    for f in files:
+        try:
+            added.append(P.add_clip(pid, f.filename, f.save))
+        except Exception as e:
+            return err(f"{f.filename} : {e}")
+    target = request.form.get("shot")
+    burst_target = request.form.get("burst_shot")
+    if burst_target not in (None, "") and added:
+        i = int(burst_target)
+        cur = (P.load(pid)["shots"][i].get("slot") or {}).get("overlay") or {}
+        P.update_shot(pid, i, {"overlay": {**cur, "burst": (cur.get("burst") or []) + [c["id"] for c in added]}})
+        return jsonify(full(P.load(pid)))
+    ov_target = request.form.get("overlay_shot")
+    if ov_target not in (None, "") and added:
+        # vidéos pour la zone (lunettes…) : une par plan, à partir de ce plan, tant que c'est le même clip principal
+        p = full(P.load(pid))
+        i = int(ov_target)
+        main = p["shots"][i]["resolved"].get("clip_id")
+        # découpe musicale : les vidéos vont seulement sur les passages forts (les calmes gardent le masque nu)
+        skip_calm = p["shots"][i].get("music") == "fort"
+        for c in added:
+            while skip_calm and i < len(p["shots"]) and p["shots"][i].get("music") == "calme" \
+                    and p["shots"][i]["resolved"].get("clip_id") == main:
+                i += 1
+            if i >= len(p["shots"]) or p["shots"][i]["resolved"].get("clip_id") != main:
+                break
+            P.update_shot(pid, i, {"overlay": {"clip_id": c["id"], "offset": 0.0}})
+            i += 1
+    elif target is not None and target != "" and added:
+        P.update_shot(pid, int(target), {"clip_id": added[0]["id"], "offset": 0.0})
+        if len(added) > 1:
+            P.autofill(pid, [c["id"] for c in added[1:]])
+    elif request.form.get("autofill") == "1":
+        P.autofill(pid, [c["id"] for c in added])
+    return jsonify(full(P.load(pid)))
+
+
+@app.delete("/api/projects/<pid>/clips/<cid>")
+def del_clip(pid, cid):
+    P.delete_clip(pid, cid)
+    return jsonify(full(P.load(pid)))
+
+
+@app.post("/api/projects/<pid>/clips/<cid>/zone")
+def set_zone(pid, cid):
+    d = request.json or {}
+    try:
+        jid = P.set_zone(pid, cid, d.get("t", 0), d["rect"], d.get("shape", "auto"), d.get("blend", "normal"),
+                         d.get("opacity", 1.0), d.get("feather", 0.02), d.get("shrink", 0.0))
+    except (ValueError, KeyError) as e:
+        return err(str(e))
+    return jsonify({"job": jid})
+
+
+@app.get("/api/projects/<pid>/clips/<cid>/frame")
+def clip_frame(pid, cid):
+    from reelcopy.ffmpeg_utils import FFMPEG
+    import subprocess
+
+    p = P.load(pid)
+    c = p["clips"].get(cid)
+    if not c:
+        abort(404)
+    t = max(0.0, min(float(request.args.get("t", 0)), max(0.0, c["duration"] - 0.05)))
+    w = max(160, min(1600, int(request.args.get("w", 960))))
+    proc = subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-ss", f"{t:.3f}",
+                           "-i", os.path.join(P.pdir(pid), c["file"]), "-frames:v", "1",
+                           "-vf", f"scale={w}:-2", "-f", "image2", "-c:v", "mjpeg", "-q:v", "3", "-"],
+                          capture_output=True, timeout=60)
+    if proc.returncode != 0 or not proc.stdout:
+        return err("Image illisible", 500)
+    return Response(proc.stdout, mimetype="image/jpeg", headers={"Cache-Control": "max-age=3600"})
+
+
+@app.get("/api/projects/<pid>/clips/<cid>/zone")
+def get_zone(pid, cid):
+    return jsonify(P.zone_track(pid, cid))
+
+
+@app.delete("/api/projects/<pid>/clips/<cid>/zone")
+def del_zone(pid, cid):
+    return jsonify(full(P.remove_zone(pid, cid)))
+
+
+@app.post("/api/projects/<pid>/audio")
+def custom_audio(pid):
+    f = request.files.get("audio")
+    if not f:
+        return err("Aucun fichier audio.")
+    ext = os.path.splitext(f.filename)[1].lower() or ".mp3"
+    name = "musique" + ext
+    f.save(os.path.join(P.pdir(pid), name))
+    with P.lock(pid):
+        p = P.load(pid)
+        p["custom_audio"] = name
+        p["options"]["audio"] = "custom"
+        P.save(p)
+    return jsonify(full(p))
+
+
+@app.post("/api/projects/<pid>/render")
+def render(pid):
+    return jsonify({"job": P.run_render(pid)})
+
+
+@app.post("/api/projects/<pid>/guide")
+def guide(pid):
+    return jsonify({"job": P.run_guide(pid)})
+
+
+@app.get("/api/projects/<pid>/plans.txt")
+def plans(pid):
+    p = P.load(pid)
+    return Response(P.shot_list_text(p), mimetype="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="plans-{pid}.txt"'})
+
+
+@app.post("/api/shutdown")
+def shutdown():
+    """Bouton « Quitter » : arrête le serveur."""
+    Timer(0.5, lambda: os._exit(0)).start()
+    return jsonify({"ok": True})
+
+
+@app.get("/api/jobs/<jid>")
+def job(jid):
+    j = P.JOBS.get(jid)
+    return jsonify(j) if j else err("Tâche inconnue", 404)
+
+
+@app.get("/files/<pid>/<path:path>")
+def files(pid, path):
+    resp = send_from_directory(P.pdir(pid), path, conditional=True)
+    if request.args.get("dl"):
+        resp.headers["Content-Disposition"] = f'attachment; filename="{request.args["dl"]}"'
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+if __name__ == "__main__":
+    import socket
+
+    port = int(os.environ.get("PORT", 5077))
+    url = f"http://127.0.0.1:{port}"
+    with socket.socket() as sock:
+        if sock.connect_ex(("127.0.0.1", port)) == 0:  # déjà lancé : on ouvre juste la page
+            print(f"ReelCopy tourne déjà → {url}")
+            webbrowser.open(url)
+            sys.exit(0)
+    print(f"\n  ReelCopy est lancé → {url}\n  Laisse cette fenêtre ouverte pendant que tu l'utilises.\n  Pour arrêter : ferme cette fenêtre (ou Ctrl+C).\n")
+    import threading
+
+    threading.Thread(target=P.ensure_web_proxies, daemon=True).start()
+    if "--no-browser" not in sys.argv:
+        Timer(1.2, lambda: webbrowser.open(url)).start()
+    app.run(host="127.0.0.1", port=port, threaded=True, debug=False)
