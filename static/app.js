@@ -280,6 +280,9 @@ function renderShots() {
     }
     // incrustation
     let ovHtml = "";
+    if (!clip && sh.kind === "clip" && !r.clip_id && Object.values(P.clips).some(c => c.zone)) {
+      ovHtml = `<div class="small muted mt">👓 Pour mettre une vidéo dans les lunettes : choisis d'abord ci-dessus la vidéo où l'on voit les lunettes.</div>`;
+    }
     if (clip && !clip.zone && sh.kind === "clip") {
       ovHtml = `<div class="mt"><button class="btn ghost small zone-cta" data-zone="${clip.id}">👓 Mettre des vidéos dans les lunettes (ou une autre zone) de cette vidéo</button></div>`;
     }
