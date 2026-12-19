@@ -247,6 +247,7 @@ def add_clips(pid):
             added.append(P.add_clip(pid, f.filename, f.save))
         except Exception as e:
             return err(f"{f.filename} : {e}")
+    make_strips_later(pid, added)
     target = request.form.get("shot")
     strobe_target = request.form.get("strobe_shot")
     if strobe_target not in (None, "") and added:
@@ -323,26 +324,62 @@ def clip_frame(pid, cid):
     return Response(proc.stdout, mimetype="image/jpeg", headers={"Cache-Control": "max-age=3600"})
 
 
-@app.get("/api/projects/<pid>/clips/<cid>/strip")
-def clip_strip(pid, cid):
-    """Bande d'images de toute la vidéo (timeline pour choisir le moment), calculée une fois."""
-    from reelcopy.ffmpeg_utils import FFMPEG
+def make_strip(pid, c, n=16):
+    """Bande de n images de toute la vidéo (timeline pour choisir le moment), calculée une fois.
+    On saute directement à chaque moment dans la copie légère : pas de lecture de toute la vidéo."""
+    from concurrent.futures import ThreadPoolExecutor
     import subprocess
 
-    p = P.load(pid)
-    c = p["clips"].get(cid)
+    import cv2
+    import numpy as np
+    from reelcopy.ffmpeg_utils import FFMPEG
+
+    out = os.path.join(P.pdir(pid), "clips", f"{c['id']}_strip.jpg")
+    if os.path.exists(out):
+        return out
+    dur = max(0.1, float(c["duration"]))
+    src = os.path.join(P.pdir(pid), c.get("web") or c["file"])
+    if not os.path.exists(src):
+        src = os.path.join(P.pdir(pid), c["file"])
+
+    def thumb(k):
+        t = min(dur - 0.05, (k + 0.5) * dur / n)
+        r = subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, t):.3f}", "-i", src,
+                            "-frames:v", "1", "-an", "-vf", "scale=-2:120,crop=min(iw\\,68):120",
+                            "-f", "image2", "-c:v", "mjpeg", "-"], capture_output=True, timeout=60)
+        im = cv2.imdecode(np.frombuffer(r.stdout, np.uint8), cv2.IMREAD_COLOR) if r.stdout else None
+        return cv2.resize(im, (68, 120)) if im is not None else np.zeros((120, 68, 3), np.uint8)
+
+    with ThreadPoolExecutor(4) as ex:
+        tiles = list(ex.map(thumb, range(n)))
+    tmp = out + ".tmp.jpg"
+    if not cv2.imwrite(tmp, np.hstack(tiles), [cv2.IMWRITE_JPEG_QUALITY, 80]):
+        return None
+    os.replace(tmp, out)
+    return out
+
+
+def make_strips_later(pid, clips):
+    """Prépare les bandes d'images des vidéos importées, en arrière-plan (prêtes quand on ouvre la timeline)."""
+    import threading
+
+    def run():
+        for c in clips:
+            try:
+                make_strip(pid, c)
+            except Exception:
+                pass
+    threading.Thread(target=run, daemon=True).start()
+
+
+@app.get("/api/projects/<pid>/clips/<cid>/strip")
+def clip_strip(pid, cid):
+    c = P.load(pid)["clips"].get(cid)
     if not c:
         abort(404)
-    n = 16
-    out = os.path.join(P.pdir(pid), "clips", f"{cid}_strip.jpg")
-    if not os.path.exists(out):
-        dur = max(0.1, float(c["duration"]))
-        proc = subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
-                               "-i", os.path.join(P.pdir(pid), c["file"]), "-an",
-                               "-vf", f"fps={n / dur:.5f},scale=-2:120,crop=68:120,tile={n}x1",
-                               "-frames:v", "1", "-q:v", "4", out], capture_output=True, timeout=120)
-        if proc.returncode != 0 or not os.path.exists(out):
-            return err("Bande d'images impossible", 500)
+    out = make_strip(pid, c)
+    if not out:
+        return err("Bande d'images impossible", 500)
     return send_from_directory(os.path.dirname(out), os.path.basename(out), mimetype="image/jpeg", max_age=3600)
 
 

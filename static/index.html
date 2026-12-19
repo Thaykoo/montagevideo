@@ -187,6 +187,25 @@
   </div>
 </div>
 
+<div class="modal hidden" id="passModal">
+  <div class="modal-box">
+    <div class="row between"><h3>Choisir le passage — plan <span id="pmShot"></span></h3><button class="btn ghost" id="pmClose">✕</button></div>
+    <p class="muted small">Fais <b>glisser le cadre bleu</b> (ou touche la bande) : la vidéo montre l'image où commence le plan. ▶ pour voir le passage.</p>
+    <video id="pmVid" class="pm-vid" muted playsinline preload="auto"></video>
+    <div class="mtl pm-mtl" id="pmBar"><img id="pmStrip" alt="" draggable="false"><div class="mtl-seg mask" id="pmSeg"><span id="pmSegLabel"></span></div><div class="pm-head" id="pmHead"></div></div>
+    <div class="row between small muted"><span>0 s</span><b id="pmInfo"></b><span id="pmTotal"></span></div>
+    <div class="row gap wrap mt">
+      <button class="btn small ghost" data-pmstep="-1">◀ 1 s</button>
+      <button class="btn small ghost" data-pmstep="-0.1">◀ 0,1 s</button>
+      <button class="btn small ghost" data-pmstep="0.1">0,1 s ▶</button>
+      <button class="btn small ghost" data-pmstep="1">1 s ▶</button>
+      <button class="btn small" id="pmPlay">▶ Voir le passage</button>
+      <span style="flex:1"></span>
+      <button class="btn primary" id="pmSave">Valider ce passage</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal hidden" id="busyModal"><div class="modal-box small-box">
   <h3 id="busyTitle">Analyse en cours…</h3>
   <div class="progress" id="busyProg"><div class="bar"></div><span></span></div>

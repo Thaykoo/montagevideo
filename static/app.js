@@ -434,7 +434,8 @@ function renderShots() {
           <select data-k="clip_id" data-i="${i}" class="wide">${clipOptions(slot.clip_id, "— vider la case —")}</select>
           <div class="field"><label>Début dans ta vidéo : <b class="offv">${f2(+slot.offset || 0)} s</b> → ${f2((+slot.offset || 0) + need)} s</label>
             <input type="range" data-k="offset" data-i="${i}" min="0" max="${maxOff.toFixed(2)}" step="0.04" value="${(+slot.offset || 0).toFixed(2)}" ${maxOff <= 0 ? "disabled" : ""}></div>
-          <button class="btn small ghost" data-play="${i}">▶ Voir ce passage</button>
+          <div class="row gap wrap"><button class="btn small ghost" data-play="${i}">▶ Voir ce passage</button>
+          <button class="btn small primary" data-pass="${i}">⛶ Agrandir pour choisir le passage</button></div>
           ${short ? `<div class="warn">⚠ Ta vidéo est trop courte (${f2(clip.duration)} s pour ${f2(need)} s) : la dernière image sera figée.
             <button class="btn small" data-fitspeed="${i}">🐢 Ralentir pour qu'elle suffise (×${fitSpeed(clip, sh)})</button></div>` : ""}
         </div></div>`;
@@ -678,6 +679,7 @@ function bindShots() {
     const stop = () => { if (v.currentTime >= end) { v.pause(); v.removeEventListener("timeupdate", stop); } };
     v.addEventListener("timeupdate", stop);
   }));
+  $$("[data-pass]").forEach(b => b.addEventListener("click", () => openPass(+b.dataset.pass)));
   $$("video.prev").forEach(v => v.addEventListener("loadedmetadata", () => {
     const sh = P.shots[+v.dataset.i]; v.currentTime = +((sh.slot || {}).offset || 0);
   }, { once: true }));
@@ -881,6 +883,63 @@ function updateFrameFloat(i) {
   const ok = i >= 0 && tab !== "guide" && ((P.shots[i].resolved || {}).overlay || {}).clip_id;
   b.classList.toggle("hidden", !ok);
   if (ok) { b.dataset.i = i; b.textContent = `✥ Déplacer / zoomer l'image dans le masque (plan ${i + 1})`; }
+}
+
+// ------------------------------------------------------------------ choisir le passage en grand
+// Grande vidéo + bande d'images de toute la vidéo avec un cadre = le passage utilisé par le plan.
+const PM = { i: -1, off: 0, need: 1, total: 1, speed: 1, drag: null, playing: false };
+function openPass(i) {
+  const sh = P.shots[i], slot = sh.slot || {}, c = P.clips[slot.clip_id];
+  if (!c) return;
+  Object.assign(PM, { i, off: +slot.offset || 0, speed: +(slot.speed || 1), total: Math.max(0.1, +c.duration || 0.1), playing: false });
+  PM.need = Math.min(PM.total, sh.duration * PM.speed);
+  $("#pmShot").textContent = i + 1;
+  $("#pmTotal").textContent = f2(PM.total) + " s";
+  $("#pmSegLabel").textContent = `Plan ${i + 1}`;
+  $("#pmStrip").src = `/api/projects/${P.id}/clips/${c.id}/strip`;
+  const v = $("#pmVid");
+  v.pause(); v.src = clipSrc(c);
+  v.addEventListener("loadedmetadata", () => { v.currentTime = PM.off; }, { once: true });
+  $("#passModal").classList.remove("hidden");
+  pmPlace();
+}
+function pmPlace() {
+  const s = $("#pmSeg");
+  s.style.left = (PM.off / PM.total * 100) + "%";
+  s.style.width = (Math.min(PM.need, PM.total - PM.off) / PM.total * 100) + "%";
+  $("#pmInfo").textContent = `début ${f2(PM.off)} s → ${f2(PM.off + PM.need)} s`;
+}
+function pmSeek(t) { const v = $("#pmVid"); if (v.readyState >= 1) v.currentTime = t; }
+function pmClose() { const v = $("#pmVid"); v.pause(); PM.playing = false; $("#passModal").classList.add("hidden"); }
+function passEvents() {
+  const bar = $("#pmBar"), v = $("#pmVid"), head = $("#pmHead");
+  const clamp = t => Math.min(Math.max(0, PM.total - PM.need), Math.max(0, t));
+  const tAt = e => { const r = bar.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * PM.total; };
+  bar.style.touchAction = "none";
+  bar.addEventListener("pointerdown", e => {
+    e.preventDefault(); bar.setPointerCapture(e.pointerId);
+    v.pause(); PM.playing = false;
+    const t = tAt(e);
+    PM.drag = t >= PM.off && t <= PM.off + PM.need ? t - PM.off : 0;
+    PM.off = clamp(t - PM.drag); pmPlace(); pmSeek(PM.off);
+  });
+  bar.addEventListener("pointermove", e => { if (PM.drag !== null) { PM.off = clamp(tAt(e) - PM.drag); pmPlace(); pmSeek(PM.off); } });
+  const end = () => { PM.drag = null; };
+  bar.addEventListener("pointerup", end);
+  bar.addEventListener("pointercancel", end);
+  $$("[data-pmstep]").forEach(b => b.addEventListener("click", () => { PM.off = clamp(PM.off + +b.dataset.pmstep); pmPlace(); pmSeek(PM.off); }));
+  const play = () => {
+    if (PM.playing) { v.pause(); PM.playing = false; return; }
+    v.currentTime = PM.off; v.playbackRate = PM.speed; v.play(); PM.playing = true;
+  };
+  $("#pmPlay").addEventListener("click", play);
+  v.addEventListener("click", play);
+  v.addEventListener("timeupdate", () => {
+    head.style.left = (v.currentTime / PM.total * 100) + "%";
+    if (PM.playing && v.currentTime >= PM.off + PM.need) { v.pause(); PM.playing = false; }
+  });
+  $("#pmClose").addEventListener("click", pmClose);
+  $("#pmSave").addEventListener("click", () => { const i = PM.i, off = +PM.off.toFixed(2); pmClose(); patchShot(i, { offset: off }, true); });
 }
 
 // ------------------------------------------------------------------ cadrage de la vidéo dans la zone
@@ -1113,6 +1172,7 @@ function bind() {
   });
   zoneEvents();
   frameEvents();
+  passEvents();
   $("#frameFloat").addEventListener("click", () => { $("#player").pause(); openFrame(+$("#frameFloat").dataset.i); });
   // synchro de la comparaison : « Mon rendu » pilote l'original
   const ca = $("#cmpRef"), cb = $("#cmpMine");
