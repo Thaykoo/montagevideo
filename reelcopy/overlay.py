@@ -351,6 +351,12 @@ def lens_mask(region_rgb, hist, expect_area, prev=None):
     m = (bp > (127 if hist.max() > 254 and np.isin(hist, (0, 255)).all() else 30)).astype(np.uint8) * 255
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     side = max(8.0, np.sqrt(max(expect_area, 1.0)))
+    # limite : le verre vraiment vu (trous des reflets bouchés) + 2-3 px. Le lissage ne doit pas
+    # déborder sur le bord noir du masque (sinon la vidéo dépasse en haut, en bosse ou en vague)
+    lim = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    lc, _ = cv2.findContours(lim, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    lim = np.zeros_like(lim)
+    cv2.drawContours(lim, lc, -1, 255, -1)
     ks = max(5, int(side * 0.12) | 1)
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ks, ks)))
     n, lab_, st, _ = cv2.connectedComponentsWithStats(m)
@@ -367,7 +373,8 @@ def lens_mask(region_rgb, hist, expect_area, prev=None):
             sk = max(3, int(side * 0.05) | 1)
             mm = (cv2.GaussianBlur(mm, (sk, sk), 0) > 110).astype(np.uint8) * 255
             mm = cv2.dilate(mm, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
-            out = cv2.GaussianBlur(mm, (5, 5), 0).astype(np.float32) / 255.0
+            mm = cv2.bitwise_and(mm, lim)
+            out =cv2.GaussianBlur(mm, (5, 5), 0).astype(np.float32) / 255.0
     if prev is not None and prev.shape == out.shape:
         out = 0.3 * prev + 0.7 * out
     return out
