@@ -235,12 +235,20 @@ def add_clips(pid):
     if not files:
         return err("Aucun clip reçu.")
     added = []
+    files.sort(key=lambda f: (f.filename or "").lower())  # IMG_1936, IMG_1937… : l'ordre des photos
     for f in files:
         try:
             added.append(P.add_clip(pid, f.filename, f.save))
         except Exception as e:
             return err(f"{f.filename} : {e}")
     target = request.form.get("shot")
+    strobe_target = request.form.get("strobe_shot")
+    if strobe_target not in (None, "") and added:
+        # photos de la rafale « fond qui défile » : elles remplacent la vidéo du plan et passent à la suite
+        i = int(strobe_target)
+        cur = (P.load(pid)["shots"][i].get("slot") or {}).get("strobe_clips") or []
+        P.update_shot(pid, i, {"strobe_clips": cur + [c["id"] for c in added], "strobe_cutout": False})
+        return jsonify(full(P.load(pid)))
     burst_target = request.form.get("burst_shot")
     if burst_target not in (None, "") and added:
         i = int(burst_target)

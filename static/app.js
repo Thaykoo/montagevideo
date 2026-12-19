@@ -319,11 +319,15 @@ function renderShots() {
         <span class="muted small">— le décor change toutes les ${f2(st.interval)} s (${st.count} fois dans l'original)</span>
         <div class="row gap wrap mt">
           <label class="check"><input type="checkbox" data-k="strobe" data-i="${i}" ${on ? "checked" : ""}> Effet activé</label>
-          <label class="check"><input type="checkbox" data-k="strobe_cutout" data-i="${i}" ${cut ? "checked" : ""}> Détourer la personne de la vidéo du plan</label>
-          <select data-k="subject_filter" data-i="${i}"><option value="bw">Personne en noir & blanc</option><option value="none" ${sf === "none" ? "selected" : ""}>Personne en couleur</option></select>
+          <select data-k="strobe_cutout" data-i="${i}"><option value="">Seulement les photos, à la suite</option><option value="1" ${cut ? "selected" : ""}>La personne détourée devant les photos</option></select>
+          ${cut ? `<select data-k="subject_filter" data-i="${i}"><option value="bw">Personne en noir & blanc</option><option value="none" ${sf === "none" ? "selected" : ""}>Personne en couleur</option></select>` : ""}
         </div>
-        <div class="small mt"><b>Décors qui défilent</b> ${chosen.length ? "" : `<span class="muted">— automatique : les vidéos/photos des autres plans. Coche pour choisir toi-même :</span>`}</div>
-        <div class="row gap wrap small">${others.map(c => `<label class="check"><input type="checkbox" data-sbg="${c.id}" data-i="${i}" ${chosen.includes(c.id) ? "checked" : ""}> ${esc(c.name)}</label>`).join("") || `<span class="muted">Importe d'abord tes vidéos/photos de paysage.</span>`}</div></div>`;
+        <div class="row gap wrap mt">
+          <label class="btn small primary">⬆ Importer les photos de la rafale<input type="file" accept="video/*,image/*" multiple hidden data-strobeup="${i}"></label>
+          ${chosen.length ? `<button class="btn small ghost" data-k2="strobe_clips" data-i="${i}">Vider la rafale</button>` : ""}
+        </div>
+        <div class="small mt"><b>${cut ? "Décors qui défilent" : "Photos qui défilent"}</b> ${chosen.length ? `<span style="color:#9cc0ff">— ${chosen.length} dans cet ordre : ${chosen.map(c => P.clips[c] ? esc(P.clips[c].name) : "").join(", ")}</span>` : `<span class="muted">— automatique : les vidéos/photos des autres plans. Importe ou coche pour choisir toi-même :</span>`}</div>
+        <div class="row gap wrap small">${others.map(c => `<label class="check"><input type="checkbox" data-sbg="${c.id}" data-i="${i}" ${chosen.includes(c.id) ? "checked" : ""}> ${esc(c.name)}</label>`).join("") || `<span class="muted">Importe d'abord tes vidéos/photos.</span>`}</div></div>`;
     }
     const settings = (own || (r.clip_id && r.auto)) || sh.kind === "clip" ? `
       <details ${slot._open ? "open" : ""}><summary>Réglages du plan (filtre, vitesse, texte, transition…)</summary>
@@ -418,6 +422,7 @@ function bindShots() {
   $$("[data-frame]").forEach(b => b.addEventListener("click", () => openFrame(+b.dataset.frame)));
   $$("[data-ovup]").forEach(inp => inp.addEventListener("change", () => uploadClips([...inp.files], null, +inp.dataset.ovup)));
   $$("[data-burstup]").forEach(inp => inp.addEventListener("change", () => uploadClips([...inp.files], null, null, +inp.dataset.burstup)));
+  $$("[data-strobeup]").forEach(inp => inp.addEventListener("change", () => uploadClips([...inp.files], null, null, null, +inp.dataset.strobeup)));
   const burstOv = i => ({ ...((P.shots[i].slot || {}).overlay || {}) });
   $$("[data-burst]").forEach(c => c.addEventListener("change", () => {
     const i = +c.dataset.i, ov = burstOv(i), cur = (ov.burst || []).filter(x => x !== c.dataset.burst);
@@ -504,11 +509,12 @@ function selectShot(i, seek) {
   }
 }
 
-async function uploadClips(files, shot = null, overlayShot = null, burstShot = null) {
+async function uploadClips(files, shot = null, overlayShot = null, burstShot = null, strobeShot = null) {
   if (!files.length) return;
   const fd = new FormData();
   files.forEach(f => fd.append("clips", f));
-  if (burstShot !== null) fd.append("burst_shot", burstShot);
+  if (strobeShot !== null) fd.append("strobe_shot", strobeShot);
+  else if (burstShot !== null) fd.append("burst_shot", burstShot);
   else if (overlayShot !== null) fd.append("overlay_shot", overlayShot);
   else if (shot !== null) fd.append("shot", shot);
   else fd.append("autofill", $("#autoFill").checked ? "1" : "0");
