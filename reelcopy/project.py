@@ -361,7 +361,7 @@ def update_shot(pid, i, data):
             eff = sh.setdefault("effects", {})
             user = sh.setdefault("user_effects", {})
             for k, v in data["effects"].items():
-                if k not in ("zoom", "shake", "vignette", "fade_in", "fade_out", "zone_flash", "negative_frames"):
+                if k not in ("zoom", "shake", "vignette", "fade_in", "fade_out", "zone_flash", "negative_frames", "strobe"):
                     continue
                 if v is None:
                     eff.pop(k, None)

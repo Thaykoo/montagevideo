@@ -339,6 +339,7 @@ function renderShots() {
         <div class="row gap wrap small">
           ${eff.zoom ? `<label class="check"><input type="checkbox" data-k="apply_zoom" data-i="${i}" ${slot.apply_zoom !== false ? "checked" : ""}> Zoom de l'original</label>` : ""}
           ${eff.shake ? `<label class="check"><input type="checkbox" data-k="apply_shake" data-i="${i}" ${slot.apply_shake !== false ? "checked" : ""}> Tremblement</label>` : ""}
+          ${sh.kind === "clip" ? `<label class="check" title="La personne du plan est détourée et le décor derrière change en rafale (pour les rafales de son)"><input type="checkbox" data-strobefx data-i="${i}" ${eff.strobe ? "checked" : ""}> ⚡ Fond qui défile en rafale</label>` : ""}
           ${clip && clip.zone ? `<label class="check" title="Flash blanc uniquement dans les verres au début du plan"><input type="checkbox" data-fx="zone_flash" data-i="${i}" ${eff.zone_flash ? "checked" : ""}> ⚡ Flash dans le masque</label>` : ""}
           ${i > 0 ? `<label class="check" title="La vidéo du plan précédent continue dans ce plan si tu ne mets rien"><input type="checkbox" data-k="continues" data-i="${i}" ${sh.continues ? "checked" : ""}> Suite du plan précédent</label>` : ""}
         </div>
@@ -408,6 +409,10 @@ function bindShots() {
   $$("[data-seek]").forEach(el => el.addEventListener("click", () => selectShot(+el.dataset.seek, true)));
   $$("[data-zone]").forEach(b => b.addEventListener("click", () => openZone(b.dataset.zone)));
   $$("[data-k2]").forEach(b => b.addEventListener("click", () => patchShot(+b.dataset.i, { [b.dataset.k2]: b.dataset.v || null })));
+  $$("[data-strobefx]").forEach(c => c.addEventListener("change", () => {
+    const sh = P.shots[+c.dataset.i], n = Math.max(2, Math.round(sh.duration / 0.07));
+    patchShot(+c.dataset.i, { effects: { strobe: c.checked ? { interval: 0.07, count: n, cutout: true, subject_bw: false } : null } }, true);
+  }));
   $$("[data-fx]").forEach(c => c.addEventListener("change", () =>
     patchShot(+c.dataset.i, { effects: { [c.dataset.fx]: c.checked ? { duration: 0.12 } : null } }, true)));
   $$("[data-frame]").forEach(b => b.addEventListener("click", () => openFrame(+b.dataset.frame)));
