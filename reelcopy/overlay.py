@@ -408,7 +408,11 @@ def lens_appear_time(clip_path, start, duration, track_npz, zone, after=0.05):
             continue
         full = rw * rh * 0.8
         m = lens_mask(np.ascontiguousarray(fr[Y0:Y1, X0:X1]), hist, full)
-        fracs.append(float(m.sum()) / max(full, 1.0))
+        # on compte seulement le verre DANS la zone où la vidéo sera collée : tête baissée, le haut du verre
+        # pointe juste à côté et ne doit pas suffire (sinon la vidéo s'affiche sur le casque)
+        bx0, by0 = int(max(0, x0)) - X0, int(max(0, y0)) - Y0
+        bx1, by1 = int(min(W, x0 + rw)) - X0, int(min(H, y0 + rh)) - Y0
+        fracs.append(float(m[max(0, by0):by1, max(0, bx0):bx1].sum()) / max(full, 1.0))
     res = 0.0
     if fracs:
         top = float(np.percentile(fracs, 95))

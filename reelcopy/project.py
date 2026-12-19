@@ -314,11 +314,44 @@ def _keep_overlay_opts(new, data, old):
             new[k] = v if v == "auto" else float(v)
 
 
+def content_start(path, limit=4.0):
+    """Début du vrai contenu d'une vidéo : saute l'intro noire (écran noir, petites photos sur fond
+    noir…) que beaucoup de vidéos montées ont au début. 0 si la vidéo commence normalement."""
+    import re
+    import subprocess
+
+    from .ffmpeg_utils import FFMPEG
+    try:
+        r = subprocess.run([FFMPEG, "-hide_banner", "-t", str(limit), "-i", path, "-an",
+                            "-vf", "scale=90:-2,blackframe=amount=0:threshold=24", "-f", "null", "-"],
+                           capture_output=True, text=True, timeout=60)
+    except Exception:
+        return 0.0
+    frames = [(float(t), int(b)) for b, t in re.findall(r"pblack:(\d+) pts:\d+ t:([\d.]+)", r.stderr)]
+    if not frames or frames[0][1] < 60:
+        return 0.0  # pas d'intro noire
+    for t, b in frames:
+        if b < 30:
+            return round(t, 2)
+    return 0.0  # noire jusqu'au bout de ce qu'on a regardé : on ne touche à rien
+
+
+def _start_of(p, pid, cid):
+    """Début conseillé d'une vidéo (après son intro noire), calculé une fois puis gardé."""
+    c = p["clips"].get(cid)
+    if not c:
+        return 0.0
+    if "content_start" not in c:
+        c["content_start"] = content_start(os.path.join(pdir(pid), c["file"]))
+    return float(c["content_start"] or 0.0)
+
+
 def update_shot(pid, i, data):
     with lock(pid):
         p = load(pid)
         sh = p["shots"][i]
         slot = sh.get("slot") or {}
+        old_main = slot.get("clip_id")
         for k in ("clip_id", "offset", "speed", "apply_look", "apply_zoom", "apply_shake", "text", "text_pos",
                   "text_size", "fit", "filter", "follow", "overlay_look", "follow_mode", "text_anim", "text_style",
                   "text_color", "strobe", "strobe_cutout", "subject_filter", "strobe_interval", "strobe_clips",
@@ -327,6 +360,9 @@ def update_shot(pid, i, data):
                 slot[k] = data[k]
         if slot.get("clip_id") and slot["clip_id"] not in p["clips"]:
             slot["clip_id"] = None
+        # nouvelle vidéo posée au tout début : on saute son éventuelle intro noire
+        if slot.get("clip_id") and slot["clip_id"] != old_main and not float(slot.get("offset") or 0.0):
+            slot["offset"] = _start_of(p, pid, slot["clip_id"])
         if "overlay" in data:
             ov = data["overlay"] or {}
             old_ov = dict(slot.get("overlay") or {})
@@ -339,7 +375,10 @@ def update_shot(pid, i, data):
                                    "zoom": min(4.0, max(0.4, float(ov.get("zoom", 1.0))))}
                 _keep_overlay_opts(slot["overlay"], ov, old_ov)
             elif ov.get("clip_id") in p["clips"]:
-                slot["overlay"] = {"clip_id": ov["clip_id"], "offset": float(ov.get("offset") or 0.0),
+                off = float(ov.get("offset") or 0.0)
+                if not off and ov["clip_id"] != old_ov.get("clip_id"):
+                    off = _start_of(p, pid, ov["clip_id"])  # vidéo du masque : pas d'intro noire dans le verre
+                slot["overlay"] = {"clip_id": ov["clip_id"], "offset": off,
                                    "x": min(1.0, max(0.0, float(ov.get("x", 0.5)))),
                                    "y": min(1.0, max(0.0, float(ov.get("y", 0.5)))),
                                    "zoom": min(4.0, max(0.4, float(ov.get("zoom", 1.0))))}
