@@ -65,7 +65,13 @@ def err(msg, code=400):
 
 
 def full(p):
-    resolved = renderer.resolve_slots(p["shots"], p["clips"])
+    # départ retardé (en secondes) de la vidéo du masque : la suite au plan d'après reprend au bon moment
+    delays = {}
+    for i, sh in enumerate(p["shots"]):
+        d = ((sh.get("slot") or {}).get("overlay") or {}).get("delay")
+        if d and d != "auto":
+            delays[i] = max(0.0, min(float(d), sh["duration"] - 0.1))
+    resolved = renderer.resolve_slots(p["shots"], p["clips"], delays)
     for sh, r in zip(p["shots"], resolved):
         sh["effect_labels"] = renderer.effect_labels(sh)
         sh["resolved"] = r
