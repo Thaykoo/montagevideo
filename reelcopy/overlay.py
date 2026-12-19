@@ -533,12 +533,14 @@ def _paste(out, patch, alpha, x0, y0):
 def composite(main_path, start, duration, track_npz, insert_path, insert_offset, out_path, fps,
               shape="ellipse", blend="normal", opacity=1.0, feather=0.08, mask_png=None, mask_box=None, shrink=0.0,
               track_start=None, framing=None, zone_flash=0.0, color_model=None, mask_src=None, delay=0.0,
-              popout=0.0, main_speed=1.0):
+              popout=0.0, main_speed=1.0, popout_big=False):
     """Produit un clip intermédiaire = clip principal + vidéo incrustée dans la zone suivie.
     color_model : couleurs du verre → forme suivie image par image (sinon forme fixe).
     mask_src    : (fichier, début) des images où chercher le verre si main_path a été retouché (look).
     delay       : la vidéo incrustée ne démarre qu'après `delay` s (avant : le vrai verre).
     popout      : pendant les `popout` dernières secondes, la personne de la vidéo incrustée sort du verre.
+    popout_big  : la personne (et sa planche, ses skis…) détourée grandit devant la scène jusqu'à être
+                  vue en grand et en entier au centre de l'image.
     main_speed  : vitesse du clip principal (accéléré/ralenti). La vidéo incrustée reste à vitesse normale ;
                   `duration`, `delay` et `popout` sont alors en temps du résultat."""
     sp = max(0.05, float(main_speed or 1.0))
@@ -581,7 +583,7 @@ def composite(main_path, start, duration, track_npz, insert_path, insert_offset,
     if hist is not None and mask_src:
         msrc = padded(iter_frames(mask_src[0], W, H, fps / sp, start=mask_src[1], duration=(duration + 0.5) * sp, flags=up),
                       nframes)
-    last_ins, prev_m, prev_a = None, None, None
+    last_ins, prev_m, prev_a, pop_ref = None, None, None, None
     try:
         main_it = iter_frames(main_path, W, H, fps / sp, start=start, duration=(duration + 0.5) * sp, flags=up)
         for i, frame in enumerate(padded(main_it, nframes)):
@@ -655,7 +657,53 @@ def composite(main_path, start, duration, track_npz, insert_path, insert_offset,
                 lens_patch = 1 - (1 - base) * (1 - lens_patch) if blend == "screen" else lens_patch * 0.82 + base * 0.18
             _paste(out, lens_patch, mo, ox, oy)
             # ---- 2) la personne sort du verre (fin du plan)
-            if popout and tr >= duration - popout:
+            if popout and popout_big and tr >= duration - popout:
+                # détourage en plus grande définition (k fois l'échelle du verre) pour rester net en grand
+                k = 3
+                el, et = int(rw * 1.0), int(rh * 2.6)
+                big, valid = _frame_ext(ins, rw * k, rh * k, fx, fy, fz, el * k, et * k, el * k, et * k)
+                sw = 320
+                sh_ = max(2, int(round(big.shape[0] * sw / big.shape[1])))
+                from .segment import person_alpha
+                small = cv2.resize(cv2.cvtColor(big, cv2.COLOR_RGB2BGR), (sw, sh_), interpolation=cv2.INTER_AREA)
+                coarse = cv2.resize(person_alpha(small), (big.shape[1], big.shape[0]), interpolation=cv2.INTER_LINEAR)
+                a = refine_person(big, coarse) * valid
+                # en grand, un bout de décor collé se verrait : on garde la forme principale (personne + planche)
+                # et on retire les excroissances fines (érosion/ouverture) qui la relient à du décor
+                core = cv2.morphologyEx((a > 0.5).astype(np.uint8), cv2.MORPH_OPEN,
+                                        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15)))
+                n_, lab_, st_, _ = cv2.connectedComponentsWithStats(core)
+                if n_ > 1:
+                    main = 1 + int(np.argmax(st_[1:, cv2.CC_STAT_AREA]))
+                    keep = cv2.dilate((lab_ == main).astype(np.uint8), np.ones((9, 9), np.uint8))
+                    a = a * cv2.GaussianBlur(keep.astype(np.float32), (9, 9), 0)
+                if prev_a is not None and prev_a.shape == a.shape:
+                    a = 0.3 * prev_a + 0.7 * a
+                prev_a = a
+                ys, xs = np.where(a > 0.3)
+                if len(xs) > 20:
+                    if pop_ref is None:  # taille et départ fixés sur la 1re image : pas de tremblement
+                        bw_, bh_ = (xs.max() - xs.min() + 1) / k, (ys.max() - ys.min() + 1) / k
+                        S = max(1.0, min(0.82 * H / bh_, 0.9 * W / bw_, 12.0))
+                        c0 = (x0 - el + (xs.min() + xs.max()) / 2 / k, y0 - et + (ys.min() + ys.max()) / 2 / k)
+                        pop_ref = (S, c0)
+                    S, c0 = pop_ref
+                    q = min(1.0, (tr - (duration - popout)) / max(popout * 0.7, 1e-3))
+                    e = 1 - (1 - q) ** 3  # grandit vite puis se pose : on le voit en entier
+                    s = 1 + (S - 1) * e
+                    c = (c0[0] + (W / 2 - c0[0]) * e, c0[1] + (H * 0.5 - c0[1]) * e)
+                    m = int(0.04 * max(big.shape[:2]))
+                    X0, Y0 = max(0, xs.min() - m), max(0, ys.min() - m)
+                    X1, Y1 = min(big.shape[1], xs.max() + m + 1), min(big.shape[0], ys.max() + m + 1)
+                    pw, ph = max(2, int(round((X1 - X0) * s / k))), max(2, int(round((Y1 - Y0) * s / k)))
+                    interp = cv2.INTER_CUBIC if s > k else cv2.INTER_AREA
+                    patch = cv2.resize(big[Y0:Y1, X0:X1], (pw, ph), interpolation=interp).astype(np.float32) / 255.0
+                    pa = cv2.resize(a[Y0:Y1, X0:X1], (pw, ph), interpolation=cv2.INTER_LINEAR)[..., None]
+                    # le centre de la personne suit c
+                    pcx = ((xs.min() + xs.max()) / 2 - X0) * s / k
+                    pcy = ((ys.min() + ys.max()) / 2 - Y0) * s / k
+                    _paste(out, patch, np.clip(pa, 0, 1), int(round(c[0] - pcx)), int(round(c[1] - pcy)))
+            elif popout and tr >= duration - popout:
                 el, et = int(rw * 1.0), int(rh * 2.6)
                 big, valid = _frame_ext(ins, rw, rh, fx, fy, fz, el, et, el, et)
                 sw = 256

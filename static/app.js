@@ -505,7 +505,8 @@ function renderShots() {
             <option value="auto" ${ov.delay === "auto" ? "selected" : ""}>quand le verre est bien visible (tête relevée…)</option>
             ${[...new Set([0.3, 0.5, 0.8, 0.9, 1, 1.2, 1.5, 2, ...(ov.delay && ov.delay !== "auto" ? [+ov.delay] : [])])].sort((a, b) => a - b).map(v => `<option value="${v}" ${+ov.delay === v ? "selected" : ""}>après ${v} s</option>`).join("")}</select></label>
           <label class="check" title="Pendant la fin du plan, la personne de la vidéo est détourée et dépasse du masque"><input type="checkbox" data-ovx="popout" data-i="${i}" ${ov.popout ? "checked" : ""}> 🏂 La personne sort du masque à la fin</label>
-          ${ov.popout ? `<select data-ovx="popout_len" data-i="${i}">${[0.3, 0.5, 0.8, 1.2].map(v => `<option value="${v}" ${+ov.popout === v ? "selected" : ""}>${v} s</option>`).join("")}</select>` : ""}
+          ${ov.popout ? `<select data-ovx="popout_len" data-i="${i}">${[0.3, 0.5, 0.6, 0.8, 1.2].map(v => `<option value="${v}" ${+ov.popout === v ? "selected" : ""}>${v} s</option>`).join("")}</select>
+          <select data-ovx="popout_big" data-i="${i}"><option value="">en restant près du masque</option><option value="1" ${ov.popout_big ? "selected" : ""}>en grand et en entier devant</option></select>` : ""}
         </div>` : ""}
         ${ov.clip_id && P.clips[ov.clip_id] ? maskTimeline(i, sh, ov) + maskCrop(i, ov, clip) : ""}
         <div class="muted small mt">Astuce : sélectionne plusieurs vidéos d'un coup, elles se placent une par plan (plan ${i + 1}, ${i + 2}…).</div>
@@ -681,6 +682,7 @@ function bindShots() {
     if (k === "delay") ov.delay = inp.value ? (inp.value === "auto" ? "auto" : +inp.value) : null;
     if (k === "popout") ov.popout = inp.checked ? 0.5 : null;
     if (k === "popout_len") ov.popout = +inp.value;
+    if (k === "popout_big") ov.popout_big = inp.value ? 1 : null;
     patchShot(i, { overlay: ov }, true);
   }));
   $$("[data-ov]").forEach(inp => inp.addEventListener("change", () => {

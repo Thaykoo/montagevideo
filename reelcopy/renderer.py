@@ -312,7 +312,8 @@ def render_segment(i, shot, tl, project, pdir, workdir, W, H, fps, strength, fd,
                               if zone.get("color_model") and zone.get("dynamic", True) else None,
                               mask_src=(src_file, start) if main_src != src_file else None,
                               delay=float(ov.get("_delay") or 0.0) + (tl["pre"] if ov.get("_delay") else 0.0),
-                              popout=float(ov.get("popout") or 0.0), main_speed=speed)
+                              popout=float(ov.get("popout") or 0.0), main_speed=speed,
+                              popout_big=bool(ov.get("popout_big")))
             inputs = ["-i", comp]
             speed = 1.0  # l'accéléré/ralenti du clip principal est déjà appliqué dans l'incrustation
         else:

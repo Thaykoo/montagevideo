@@ -308,7 +308,7 @@ def _keep_overlay_opts(new, data, old):
     """Départ et « sort du masque » : gardés quand on change autre chose (recadrage, début, ET autre
     vidéo : le bon moment dépend du plan, pas de la vidéo mise dans le masque) ;
     une valeur vide / null envoyée explicitement les retire."""
-    for k in ("delay", "popout", "delay_after"):
+    for k in ("delay", "popout", "delay_after", "popout_big"):
         v = data[k] if k in data else old.get(k)
         if v not in (None, "", 0, "0", False):
             new[k] = v if v == "auto" else float(v)
