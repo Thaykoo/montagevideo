@@ -415,10 +415,12 @@ def lens_appear_time(clip_path, start, duration, track_npz, zone, after=0.05):
         fracs.append(float(m[max(0, by0):by1, max(0, bx0):bx1].sum()) / max(full, 1.0))
     res = 0.0
     if fracs:
-        top = float(np.percentile(fracs, 95))
+        # lissé sur ~0,1 s pour qu'une image isolée ne décide pas du départ
+        sm = np.convolve(fracs, np.ones(3) / 3, mode="same") if len(fracs) >= 3 else np.array(fracs)
+        top = float(sm.max())
         if top >= 0.2:
-            # « presque entier » = 85 % de ce qu'on voit quand le verre est bien face à la caméra
-            i = next(k for k, f in enumerate(fracs) if f >= 0.85 * top)
+            # tête bien droite = le verre est (presque) au maximum de ce qu'on en voit face à la caméra
+            i = next(k for k, f in enumerate(sm) if f >= 0.85 * top)
             res = 0.0 if i == 0 else i / fps + after
     _APPEAR_CACHE[key] = res
     return res
