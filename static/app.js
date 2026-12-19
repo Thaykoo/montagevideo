@@ -70,6 +70,7 @@ function dropZone(el, onFiles) {
 // ------------------------------------------------------------------ accueil
 async function goHome() {
   P = null; location.hash = "";
+  $("#undoBtn").classList.add("hidden");
   $("#editor").classList.add("hidden"); $("#home").classList.remove("hidden");
   $("#projTitle").classList.add("hidden"); $("#topActions").innerHTML = "";
   $("#player").pause();
@@ -131,6 +132,23 @@ function setProject(np) { P = np; renderAll(); }
 
 function renderAll() {
   renderTimeline(); renderClips(); renderShots(); renderOptions(); updateStale();
+  const u = $("#undoBtn");
+  u.classList.remove("hidden"); u.disabled = !P.undo_count;
+  u.title = P.undo_count ? `Annuler la dernière modification (encore ${P.undo_count} possible${P.undo_count > 1 ? "s" : ""}) — Ctrl+Z` : "Rien à annuler";
+}
+
+// ↩ retour en arrière : remet le projet comme avant la dernière modification
+let undoBusy = false;
+async function undoLast() {
+  if (!P || undoBusy || !P.undo_count) return;
+  undoBusy = true;
+  try {
+    const y = window.scrollY;
+    setProject(await api("POST", `/api/projects/${P.id}/undo`));
+    window.scrollTo(0, y);
+    toast("↩ Dernière modification annulée");
+  } catch (e) { toast(e.message, true); }
+  undoBusy = false;
 }
 
 function activeVideo() { return tab === "compare" ? $("#cmpMine") : $("#player"); }
@@ -1187,6 +1205,12 @@ function bind() {
   $("#phoneBtn").addEventListener("click", openPhone);
   $("#phoneClose").addEventListener("click", () => $("#phoneModal").classList.add("hidden"));
   $("#updateBtn").addEventListener("click", updateApp);
+  $("#undoBtn").addEventListener("click", undoLast);
+  document.addEventListener("keydown", e => {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !e.target.closest("input, textarea, select")) {
+      e.preventDefault(); undoLast();
+    }
+  });
   $("#quitBtn").addEventListener("click", async () => {
     if (!confirm("Arrêter ReelCopy ? (tes projets sont enregistrés)")) return;
     try { await api("POST", "/api/shutdown"); } catch (e) { }

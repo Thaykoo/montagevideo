@@ -41,6 +41,78 @@ def lan_ip():
             return "127.0.0.1"
 
 
+# ------------------------------------------------------------------ retour en arrière (↩ Annuler)
+# Avant chaque modification d'un projet, on garde une copie de l'état d'avant (les 50 dernières) dans
+# projets/<id>/historique/. « Annuler » remet la dernière copie.
+import json
+import re
+import time
+
+from flask import g
+
+UNDO_KEEP = 50
+UNDO_PATHS = re.compile(r"^/api/projects/([\w-]+)(/(shots/\d+(/merge)?|cut_music|split|clips(/\w+(/zone)?)?|audio))?$")
+
+
+def _undo_dir(pid):
+    return os.path.join(P.pdir(pid), "historique")
+
+
+def _undo_files(pid):
+    d = _undo_dir(pid)
+    return sorted(f for f in os.listdir(d) if f.endswith(".json")) if os.path.isdir(d) else []
+
+
+def _same_state(a, b):
+    """Même projet, sans compter le numéro de version ni le dernier rendu."""
+    try:
+        a, b = json.loads(a), json.loads(b)
+    except ValueError:
+        return False
+    for x in (a, b):
+        x.pop("rev", None)
+        x.pop("render", None)
+    return a == b
+
+
+@app.before_request
+def undo_before():
+    m = UNDO_PATHS.match(request.path)
+    if request.method not in ("PATCH", "POST", "DELETE") or not m:
+        return None
+    if request.method == "DELETE" and not m.group(2):
+        return None  # suppression du modèle entier : pas d'historique
+    path = os.path.join(P.pdir(m.group(1)), "project.json")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            g.undo = (m.group(1), f.read())
+    return None
+
+
+@app.after_request
+def undo_after(resp):
+    u = g.pop("undo", None)
+    if u and resp.status_code < 300:
+        pid, before = u
+        try:
+            with open(os.path.join(P.pdir(pid), "project.json"), encoding="utf-8") as f:
+                now = f.read()
+            if not _same_state(before, now):
+                os.makedirs(_undo_dir(pid), exist_ok=True)
+                with open(os.path.join(_undo_dir(pid), f"{time.time_ns()}.json"), "w", encoding="utf-8") as f:
+                    f.write(before)
+                for old in _undo_files(pid)[:-UNDO_KEEP]:
+                    os.remove(os.path.join(_undo_dir(pid), old))
+                # la réponse a été préparée avant cette copie : on met à jour le nombre d'annulations
+                data = resp.get_json(silent=True) if resp.is_json else None
+                if isinstance(data, dict) and "undo_count" in data:
+                    data["undo_count"] = len(_undo_files(pid))
+                    resp.set_data(json.dumps(data))
+        except OSError:
+            pass
+    return resp
+
+
 def phone_url():
     return f"http://{lan_ip()}:{PORT}/?code={access_code()}"
 
@@ -76,6 +148,7 @@ def full(p):
         sh["effect_labels"] = renderer.effect_labels(sh)
         sh["resolved"] = r
     p["font_ok"] = renderer.FONT is not None
+    p["undo_count"] = len(_undo_files(p["id"]))
     return p
 
 
@@ -407,6 +480,27 @@ def custom_audio(pid):
         p["options"]["audio"] = "custom"
         P.save(p)
     return jsonify(full(p))
+
+
+@app.post("/api/projects/<pid>/undo")
+def undo(pid):
+    files = _undo_files(pid)
+    if not files:
+        return err("Rien à annuler.")
+    last = os.path.join(_undo_dir(pid), files[-1])
+    with P.lock(pid):
+        with open(last, encoding="utf-8") as f:
+            old = json.load(f)
+        cur = P.load(pid)
+        # les vidéos importées depuis restent dans la liste ; une vidéo supprimée revient si son fichier existe
+        clips = {k: c for k, c in (old.get("clips") or {}).items() if os.path.exists(os.path.join(P.pdir(pid), c["file"]))}
+        clips.update(cur.get("clips") or {})
+        old["clips"] = clips
+        old["render"] = cur.get("render")
+        old["rev"] = cur.get("rev", 0)
+        P.save(old)
+        os.remove(last)
+    return jsonify(full(P.load(pid)))
 
 
 @app.post("/api/projects/<pid>/render")
