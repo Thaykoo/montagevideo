@@ -323,6 +323,29 @@ def clip_frame(pid, cid):
     return Response(proc.stdout, mimetype="image/jpeg", headers={"Cache-Control": "max-age=3600"})
 
 
+@app.get("/api/projects/<pid>/clips/<cid>/strip")
+def clip_strip(pid, cid):
+    """Bande d'images de toute la vidéo (timeline pour choisir le moment), calculée une fois."""
+    from reelcopy.ffmpeg_utils import FFMPEG
+    import subprocess
+
+    p = P.load(pid)
+    c = p["clips"].get(cid)
+    if not c:
+        abort(404)
+    n = 16
+    out = os.path.join(P.pdir(pid), "clips", f"{cid}_strip.jpg")
+    if not os.path.exists(out):
+        dur = max(0.1, float(c["duration"]))
+        proc = subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+                               "-i", os.path.join(P.pdir(pid), c["file"]), "-an",
+                               "-vf", f"fps={n / dur:.5f},scale=-2:120,crop=68:120,tile={n}x1",
+                               "-frames:v", "1", "-q:v", "4", out], capture_output=True, timeout=120)
+        if proc.returncode != 0 or not os.path.exists(out):
+            return err("Bande d'images impossible", 500)
+    return send_from_directory(os.path.dirname(out), os.path.basename(out), mimetype="image/jpeg", max_age=3600)
+
+
 @app.get("/api/projects/<pid>/clips/<cid>/zone")
 def get_zone(pid, cid):
     return jsonify(P.zone_track(pid, cid))

@@ -228,6 +228,87 @@ const FILTERS = { auto: "Copier le look de l'original", none: "Aucun filtre", bw
 // vitesse la plus rapide (au centième) pour que toute la vidéo couvre la durée du plan
 const fitSpeed = (clip, sh) => Math.max(0.25, Math.floor((clip.duration / sh.duration) * 100) / 100);
 
+// ------------------------------------------------------------------ timeline de la vidéo du masque
+// Toute la vidéo du masque en bande d'images : le passage vu dans le verre et la suite en plein écran
+// (plans suivants) sont surlignés. On touche / fait glisser pour choisir le moment.
+function maskTimeline(i, sh, ov) {
+  const c = P.clips[ov.clip_id], total = Math.max(0.1, +c.duration || 0.1);
+  const d = ov.delay === "auto" ? 0 : (+ov.delay || 0), off = +ov.offset || 0;
+  const len = Math.max(0.1, sh.duration - Math.min(d, sh.duration - 0.1));
+  const segs = [{ a: off, b: off + len, cls: "mask", label: `👓 Masque (plan ${i + 1})` }];
+  for (let j = i + 1; j < P.shots.length; j++) {
+    const rj = P.shots[j].resolved || {};
+    if (rj.clip_id !== ov.clip_id || !rj.auto) break;
+    const a = +rj.offset || 0;
+    segs.push({ a, b: a + P.shots[j].duration * (+rj.speed || 1), cls: "next", label: `Plan ${j + 1} plein écran` });
+  }
+  const pct = v => (Math.min(total, Math.max(0, v)) / total * 100).toFixed(2);
+  return `<div class="mtl-wrap mt" data-mtl="${i}" data-total="${total}" data-off="${off}" data-len="${len}">
+    <div class="small"><b>🎞 Moment de la vidéo du masque</b> <span class="muted">— touche ou fais glisser le cadre bleu</span></div>
+    <div class="mtl">
+      <img src="/api/projects/${P.id}/clips/${c.id}/strip" alt="" draggable="false">
+      ${segs.map(s => `<div class="mtl-seg ${s.cls}" data-a="${s.a}" data-b="${s.b}" style="left:${pct(s.a)}%;width:${(pct(s.b) - pct(s.a)).toFixed(2)}%"><span>${s.label}</span></div>`).join("")}
+    </div>
+    <div class="row between small muted"><span>0 s</span><span class="mtl-info"></span><span>${f2(total)} s</span></div>
+    <div class="row gap wrap mt">
+      <button class="btn small ghost" data-mtlstep="-0.1">◀ 0,1 s</button>
+      <button class="btn small ghost" data-mtlstep="0.1">0,1 s ▶</button>
+      <button class="btn small" data-mtlplay>▶ Voir ce passage</button>
+    </div>
+    <img class="mtl-prev hidden" alt="">
+    <video class="mtl-vid hidden" muted playsinline preload="none" src="${clipSrc(c)}"></video>
+  </div>`;
+}
+
+function bindMaskTimelines() {
+  $$("[data-mtl]").forEach(w => {
+    const i = +w.dataset.mtl, total = +w.dataset.total, base = +w.dataset.off, len = +w.dataset.len;
+    const bar = $(".mtl", w), segs = $$(".mtl-seg", w), info = $(".mtl-info", w);
+    const prev = $(".mtl-prev", w), vid = $(".mtl-vid", w);
+    const cid = ((P.shots[i].slot || {}).overlay || {}).clip_id;
+    const clamp = v => Math.min(Math.max(0, total - len), Math.max(0, v));
+    let off = base, grab = 0, drag = false, prevTimer = 0;
+    const place = () => {
+      const dl = off - base;
+      segs.forEach(s => {
+        const a = Math.min(total, Math.max(0, +s.dataset.a + dl)), b = Math.min(total, Math.max(0, +s.dataset.b + dl));
+        s.style.left = (a / total * 100) + "%"; s.style.width = (Math.max(0, b - a) / total * 100) + "%";
+      });
+      const last = segs[segs.length - 1];
+      info.textContent = `masque ${f2(off)} → ${f2(off + len)} s` + (segs.length > 1 ? ` · puis jusqu'à ${f2(+last.dataset.b + off - base)} s` : "");
+    };
+    const showPrev = () => {
+      clearTimeout(prevTimer);
+      prevTimer = setTimeout(() => { prev.src = `/api/projects/${P.id}/clips/${cid}/frame?t=${off.toFixed(2)}&w=480`; prev.classList.remove("hidden"); }, 120);
+    };
+    const save = v => {
+      const ov = { ...((P.shots[i].slot || {}).overlay || {}), offset: +clamp(v).toFixed(2) };
+      patchShot(i, { overlay: ov }, true);
+    };
+    const tAt = e => { const r = bar.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * total; };
+    bar.style.touchAction = "none"; // le doigt déplace le cadre au lieu de faire défiler la page
+    bar.addEventListener("pointerdown", e => {
+      e.preventDefault(); bar.setPointerCapture(e.pointerId);
+      const t = tAt(e);
+      grab = t >= off && t <= off + len ? t - off : 0; // dans le cadre : on le fait glisser ; ailleurs : il commence là
+      off = clamp(t - grab); drag = true; place(); showPrev();
+    });
+    bar.addEventListener("pointermove", e => { if (drag) { off = clamp(tAt(e) - grab); place(); showPrev(); } });
+    const end = () => { if (!drag) return; drag = false; if (Math.abs(off - base) > 0.01) save(off); };
+    bar.addEventListener("pointerup", end);
+    bar.addEventListener("pointercancel", end);
+    $$("[data-mtlstep]", w).forEach(b => b.addEventListener("click", () => save(base + +b.dataset.mtlstep)));
+    $("[data-mtlplay]", w).addEventListener("click", () => {
+      const stop = +segs[segs.length - 1].dataset.b;
+      vid.classList.remove("hidden"); prev.classList.add("hidden");
+      const go = () => { vid.currentTime = base; vid.play(); };
+      vid.ontimeupdate = () => { if (vid.currentTime >= stop) vid.pause(); };
+      if (vid.readyState >= 1) go(); else { vid.preload = "auto"; vid.addEventListener("loadedmetadata", go, { once: true }); vid.load(); }
+    });
+    place();
+  });
+}
+
 function renderShots() {
   $("#shotCount").textContent = `(${P.shots.length})`;
   const html = P.shots.map((sh, i) => {
@@ -302,10 +383,11 @@ function renderShots() {
           <label>▶ La vidéo démarre <select data-ovx="delay" data-i="${i}">
             <option value="">dès le début du plan</option>
             <option value="auto" ${ov.delay === "auto" ? "selected" : ""}>quand le verre est bien visible (tête relevée…)</option>
-            ${[0.3, 0.5, 0.8, 1, 1.5].map(v => `<option value="${v}" ${+ov.delay === v ? "selected" : ""}>après ${v} s</option>`).join("")}</select></label>
+            ${[...new Set([0.3, 0.5, 0.8, 0.9, 1, 1.2, 1.5, 2, ...(ov.delay && ov.delay !== "auto" ? [+ov.delay] : [])])].sort((a, b) => a - b).map(v => `<option value="${v}" ${+ov.delay === v ? "selected" : ""}>après ${v} s</option>`).join("")}</select></label>
           <label class="check" title="Pendant la fin du plan, la personne de la vidéo est détourée et dépasse du masque"><input type="checkbox" data-ovx="popout" data-i="${i}" ${ov.popout ? "checked" : ""}> 🏂 La personne sort du masque à la fin</label>
           ${ov.popout ? `<select data-ovx="popout_len" data-i="${i}">${[0.3, 0.5, 0.8, 1.2].map(v => `<option value="${v}" ${+ov.popout === v ? "selected" : ""}>${v} s</option>`).join("")}</select>` : ""}
         </div>` : ""}
+        ${ov.clip_id && P.clips[ov.clip_id] ? maskTimeline(i, sh, ov) : ""}
         <div class="muted small mt">Astuce : sélectionne plusieurs vidéos d'un coup, elles se placent une par plan (plan ${i + 1}, ${i + 2}…).</div>
         <details class="mt" ${(ov.burst || []).length ? "open" : ""}><summary><b>⚡ Rafale dans le masque</b> <span class="muted small">— plein de photos/vidéos qui défilent très vite dans les verres</span></summary>
           <div class="row gap wrap small mt">
@@ -394,6 +476,7 @@ function placePicked(i, e) {
 }
 
 function bindShots() {
+  bindMaskTimelines();
   $$(".shot").forEach(el => {
     const i = +el.dataset.i;
     el.addEventListener("click", e => {
