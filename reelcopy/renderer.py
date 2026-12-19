@@ -434,7 +434,9 @@ def _zoom_through(i, shot, project, L, fps, W, H, side, slot=None, pdir=""):
             return None
         d = float(shot["transition"].get("duration") or 0.3)
         prev = shots[i - 1].get("slot") or {}
-        zmax = 1.35 if (prev.get("overlay") or {}).get("clip_id") else ZOOM_THROUGH  # sortie du verre : en douceur
+        if (prev.get("overlay") or {}).get("clip_id") or (prev.get("overlay") or {}).get("burst"):
+            return None  # après la plongée dans le verre : le plan démarre directement, sans 2e zoom
+        zmax = ZOOM_THROUGH
     else:
         if i + 1 >= len(shots) or shots[i + 1]["transition"]["type"] != "zoom":
             return None
