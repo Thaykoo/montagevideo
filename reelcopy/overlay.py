@@ -377,8 +377,9 @@ _APPEAR_CACHE = {}
 
 
 def lens_appear_time(clip_path, start, duration, track_npz, zone, after=0.05):
-    """Instant (dans le plan) où la vidéo doit démarrer : dès que le verre apparaît (tête qui se relève…),
-    plus `after` secondes pendant lesquelles on voit encore le vrai verre. 0 si le verre est là dès le début."""
+    """Instant (dans le plan) où la vidéo doit démarrer : quand le verre est presque entièrement visible
+    (tête relevée, pas seulement le bord du verre qui pointe), plus `after` secondes pendant lesquelles
+    on voit encore le vrai verre. 0 si le verre est là dès le début."""
     hist_path = zone.get("color_model_abs")
     if not hist_path or not zone.get("mask_box"):
         return 0.0
@@ -393,8 +394,7 @@ def lens_appear_time(clip_path, start, duration, track_npz, zone, after=0.05):
     boxes, tfps = z["boxes"], float(z["fps"])
     fps = 30.0
     mx, my, mw, mh = zone["mask_box"]
-    res = 0.0
-    seen = False
+    fracs = []  # part du verre visible à chaque image
     for i, fr in enumerate(iter_frames(clip_path, W, H, fps, start=start, duration=duration)):
         bi = int(np.clip(round((start + i / fps) * tfps), 0, len(boxes) - 1))
         cx, cy, bw, bh = boxes[bi] * np.array([W, H, W, H])
@@ -404,15 +404,18 @@ def lens_appear_time(clip_path, start, duration, track_npz, zone, after=0.05):
         X0, Y0 = int(max(0, x0 - ex)), int(max(0, y0 - ey))
         X1, Y1 = int(min(W, x0 + rw + ex)), int(min(H, y0 + rh + ey))
         if X1 - X0 < 4 or Y1 - Y0 < 4:
+            fracs.append(0.0)
             continue
         full = rw * rh * 0.8
         m = lens_mask(np.ascontiguousarray(fr[Y0:Y1, X0:X1]), hist, full)
-        if m.sum() >= 0.2 * full:
-            seen = True
+        fracs.append(float(m.sum()) / max(full, 1.0))
+    res = 0.0
+    if fracs:
+        top = float(np.percentile(fracs, 95))
+        if top >= 0.2:
+            # « presque entier » = 85 % de ce qu'on voit quand le verre est bien face à la caméra
+            i = next(k for k, f in enumerate(fracs) if f >= 0.85 * top)
             res = 0.0 if i == 0 else i / fps + after
-            break
-    if not seen:
-        res = 0.0
     _APPEAR_CACHE[key] = res
     return res
 

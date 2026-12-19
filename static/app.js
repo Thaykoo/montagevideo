@@ -298,7 +298,7 @@ function renderShots() {
         ${ov.clip_id || (ov.burst || []).length ? `<div class="row gap wrap small mt">
           <label>▶ La vidéo démarre <select data-ovx="delay" data-i="${i}">
             <option value="">dès le début du plan</option>
-            <option value="auto" ${ov.delay === "auto" ? "selected" : ""}>dès que le verre apparaît (tête qui se relève…)</option>
+            <option value="auto" ${ov.delay === "auto" ? "selected" : ""}>quand le verre est bien visible (tête relevée…)</option>
             ${[0.3, 0.5, 0.8, 1, 1.5].map(v => `<option value="${v}" ${+ov.delay === v ? "selected" : ""}>après ${v} s</option>`).join("")}</select></label>
           <label class="check" title="Pendant la fin du plan, la personne de la vidéo est détourée et dépasse du masque"><input type="checkbox" data-ovx="popout" data-i="${i}" ${ov.popout ? "checked" : ""}> 🏂 La personne sort du masque à la fin</label>
           ${ov.popout ? `<select data-ovx="popout_len" data-i="${i}">${[0.3, 0.5, 0.8, 1.2].map(v => `<option value="${v}" ${+ov.popout === v ? "selected" : ""}>${v} s</option>`).join("")}</select>` : ""}
