@@ -747,7 +747,7 @@ function renderOptions() {
   const o = P.options || {};
   $("#audioSel").value = o.audio || "original";
   $("#formatSel").value = o.format || "original";
-  if ($("#musicEvery")) $("#musicEvery").value = P.music_cut || "e1";
+  if ($("#musicEvery")) $("#musicEvery").value = P.music_cut || "auto";
   $("#customAudioRow").classList.toggle("hidden", o.audio !== "custom");
   $("#audioName").textContent = P.custom_audio ? "✓ " + P.custom_audio : "aucun fichier";
   $("#audioOffset").value = o.audio_offset || 0;
@@ -1153,7 +1153,7 @@ function bind() {
   $("#projName").addEventListener("change", e => patchProject({ name: e.target.value }));
   $("#musicCutBtn").addEventListener("click", async () => {
     if (!confirm("Refaire toutes les coupes sur la musique ? (tes clips restent placés au même moment)")) return;
-    try { setProject(await api("POST", `/api/projects/${P.id}/cut_music`, (v => v[0] === "p" ? { per: +v.slice(1) } : { every: +v.slice(1) })($("#musicEvery").value))); toast(`Découpé sur la musique : ${P.shots.length} plans`); }
+    try { setProject(await api("POST", `/api/projects/${P.id}/cut_music`, (v => v === "auto" ? { auto: true } : v[0] === "p" ? { per: +v.slice(1) } : { every: +v.slice(1) })($("#musicEvery").value))); toast(`Découpé sur la musique : ${P.shots.length} plans`); }
     catch (e) { toast(e.message, true); }
   });
   $("#splitBtn").addEventListener("click", async () => {

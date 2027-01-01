@@ -129,6 +129,9 @@ def run_analysis(pid, sensitivity=1.0):
             p["meta"] = meta
             p["sensitivity"] = sensitivity
             p["shots"] = shots
+            # coupes de la vidéo d'origine, gardées pour le « meilleur découpage » même après une coupe musique
+            p["video_cuts"] = [sh["start"] for sh in shots[1:]]
+            p.pop("cut_mode", None)
             # en cas de ré-analyse, on garde les clips déjà placés dans l'ordre
             for i, sh in enumerate(shots):
                 if i < len(old) and old[i].get("slot"):
@@ -240,9 +243,11 @@ def split_at(pid, t):
         return p
 
 
-def cut_to_music(pid, every=1, per=0):
+def cut_to_music(pid, every=1, per=0, auto=False):
     """Refait toutes les coupes sur la musique : une coupe à chaque coup dans les passages forts,
-    un plan par passage calme. Les clips déjà placés restent là où ils étaient dans le temps."""
+    un plan par passage calme. Les clips déjà placés restent là où ils étaient dans le temps.
+    auto : « meilleur découpage » = seulement les vrais coups forts, et les coupes de la vidéo
+    d'origine là où la musique ne donne rien d'utile (voir music.best_cut_points)."""
     from . import music
 
     with lock(pid):
@@ -256,7 +261,13 @@ def cut_to_music(pid, every=1, per=0):
         onsets, sections = music.analyze(src, dur, start)
         every = max(1, min(99, int(every or 1)))
         per = max(0, min(8, int(per or 0)))
-        cuts = music.cut_points(onsets, sections, every=every, per=per)
+        if auto:
+            vcuts = p.get("video_cuts")
+            if vcuts is None and p.get("cut_mode") != "musique":
+                vcuts = [sh["start"] for sh in p["shots"][1:]]
+            cuts = music.best_cut_points(onsets, sections, vcuts or [], dur)
+        else:
+            cuts = music.cut_points(onsets, sections, every=every, per=per)
         last = int(p["meta"]["frames"])
         frames, kinds = [], []
         for a, b, hard in cuts:
@@ -280,6 +291,15 @@ def cut_to_music(pid, every=1, per=0):
             return {}
 
         fd = frame_data(pid)
+        # pas de mouvement mesuré à travers une coupe de la vidéo d'origine (sinon faux zoom / tremblement)
+        vcuts = p.get("video_cuts")
+        if vcuts is None and p.get("cut_mode") != "musique":
+            vcuts = [sh["start"] for sh in old[1:]]
+        fd = dict(fd)
+        fd["valid"] = fd["valid"].copy()
+        for t in vcuts or []:
+            f = int(round(t * fps))
+            fd["valid"][max(0, f - 1):f + 2] = False
         # on garde clip, filtre ET réglages faits à la main (zoom/vignettage retirés…) du plan qui était là
         ranges, used = [], set()
         for a, b in frames:
@@ -292,6 +312,16 @@ def cut_to_music(pid, every=1, per=0):
             ranges.append((a, b, {"type": "cut", "duration": 0.0}, slot or None, o or None))
         _rebuild(p, fd, ranges)
         for sh, hard in zip(p["shots"], kinds):
+            # chaque plan musical est indépendant : zoom / tremblement mesurés sur le plan seul,
+            # pas en « zoom continu » sur des plans qui ne se suivent plus
+            fresh = analyzer.shot_from_range(fd, fps, sh["start_f"], sh["end_f"], sh["transition"])["effects"]
+            for k in ("zoom", "shake"):
+                if k in (sh.get("user_effects") or {}):
+                    continue
+                if k in fresh:
+                    sh["effects"][k] = fresh[k]
+                else:
+                    sh["effects"].pop(k, None)
             sh["music"] = "fort" if hard else "calme"
             sh["kind"] = "clip"
             sh["continues"] = False
@@ -299,7 +329,7 @@ def cut_to_music(pid, every=1, per=0):
             for k in ("fade_in", "fade_out", "negative_frames", "strobe", "zone_flash"):
                 sh.get("effects", {}).pop(k, None)
         p["cut_mode"] = "musique"
-        p["music_cut"] = f"p{per}" if per else f"e{every}"
+        p["music_cut"] = "auto" if auto else f"p{per}" if per else f"e{every}"
         save(p)
         return p
 

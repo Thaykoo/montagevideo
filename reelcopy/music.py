@@ -125,3 +125,37 @@ def cut_points(onsets, sections, min_gap=0.17, calm_max=2.6, every=1, per=0):
                     cuts = [a, max(mid)[1], b]
         out += [(cuts[k], cuts[k + 1], hard) for k in range(len(cuts) - 1)]
     return out
+
+
+def best_cut_points(onsets, sections, video_cuts, duration, min_len=0.3, long_max=2.6, snap=0.1):
+    """« Meilleur découpage » : coupes sur les VRAIS coups forts de la musique (pas sur chaque
+    charleston, qui donnerait des plans de 0,2 s), jamais moins de `min_len` entre deux coupes ;
+    là où la musique ne donne rien (passage calme, trou de plus de `long_max` s), on reprend les
+    coupes de la vidéo d'origine, recalées sur le coup le plus proche. Renvoie [(début, fin, fort?)]."""
+    def hard_at(t):
+        return any(a <= t < b and h for a, b, h in sections)
+
+    strong = [(o, f) for o, f in onsets if hard_at(o)]
+    forces = sorted(f for _, f in strong)
+    # seuil relatif à la chanson : nettement au-dessus du coup « normal » du passage fort
+    thr = max(0.5, forces[len(forces) // 2] + 0.2) if forces else 1.0
+    cuts = []
+    for o, f in sorted(strong, key=lambda x: -x[1]):
+        if f < thr:
+            break
+        if o >= min_len and duration - o >= min_len and all(abs(o - c) >= min_len for c in cuts):
+            cuts.append(o)
+
+    def fits(t):
+        return min_len <= t <= duration - min_len and all(abs(t - c) >= min_len for c in cuts)
+
+    # coupes de la vidéo : dans les passages calmes, et dans les trous trop longs sans coup fort
+    for v in sorted(video_cuts):
+        near = [o for o, _ in onsets if abs(o - v) <= snap]
+        t = min(near, key=lambda o: abs(o - v)) if near else v
+        bounds = [0.0] + sorted(cuts) + [duration]
+        gap = next((b - a for a, b in zip(bounds, bounds[1:]) if a <= t < b), 0)
+        if (not hard_at(t) or gap > long_max) and fits(t):
+            cuts.append(t)
+    bounds = [0.0] + sorted(cuts) + [float(duration)]
+    return [(a, b, hard_at((a + b) / 2)) for a, b in zip(bounds, bounds[1:])]

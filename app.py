@@ -295,7 +295,7 @@ def merge(pid, i):
 def cut_music(pid):
     try:
         d = request.json or {}
-        return jsonify(full(P.cut_to_music(pid, d.get("every", 1), d.get("per", 0))))
+        return jsonify(full(P.cut_to_music(pid, d.get("every", 1), d.get("per", 0), bool(d.get("auto")))))
     except ValueError as e:
         return err(str(e))
 
