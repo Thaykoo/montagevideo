@@ -70,15 +70,23 @@ def text_stages(text, anim, start, length):
     return out
 
 
-def crop_filter(slot):
+def crop_filter(slot, W=None, H=None):
     """Recadrage choisi pour le plan (zoom dans l'image + position), appliqué avant la mise à l'échelle.
-    Utile pour grossir un sujet filmé en grand angle / caméra 360, ou sortir un logo du cadre."""
-    z = float(slot.get("crop_zoom") or 1.0)
-    if z <= 1.01:
-        return None
-    z = min(z, 4.0)
+    Avec W, H (mode « Remplir l'écran ») : la fenêtre a déjà la forme de la vidéo finale, donc on peut
+    déplacer l'image même sans zoomer (ex. vidéo en largeur mise en 9:16) ; c'est exactement ce que
+    montre l'aperçu « ⛶ Agrandir » de l'interface. Sans W, H : zoom simple dans l'image."""
+    z = min(4.0, max(1.0, float(slot.get("crop_zoom") or 1.0)))
     x = min(1.0, max(0.0, float(slot.get("crop_x", 0.5))))
     y = min(1.0, max(0.0, float(slot.get("crop_y", 0.5))))
+    if W and H and slot.get("fit") != "contain":
+        if z <= 1.005 and abs(x - 0.5) < 0.005 and abs(y - 0.5) < 0.005:
+            return None
+        a = W / H
+        w = f"trunc(min(iw\\,ih*{a:.6f})/{z:.4f}/2)*2"
+        h = f"trunc(min(ih\\,iw/{a:.6f})/{z:.4f}/2)*2"
+        return f"crop={w}:{h}:(iw-ow)*{x:.4f}:(ih-oh)*{y:.4f}"
+    if z <= 1.01:
+        return None
     return f"crop=trunc(iw/{z:.4f}/2)*2:trunc(ih/{z:.4f}/2)*2:(iw-iw/{z:.4f})*{x:.4f}:(ih-ih/{z:.4f})*{y:.4f}"
 
 
@@ -319,7 +327,7 @@ def render_segment(i, shot, tl, project, pdir, workdir, W, H, fps, strength, fd,
         else:
             inputs = ["-ss", f"{start:.3f}", "-t", f"{src_len + 0.5:.3f}", "-i", src_file]
         vf.append("setpts=(PTS-STARTPTS)/%.4f" % speed)
-        cf = crop_filter(slot) if not strobe_bg else None
+        cf = crop_filter(slot, W, H) if not strobe_bg else None
         if cf:
             vf.append(cf)
         if slot.get("fit") == "contain":
@@ -477,7 +485,24 @@ def _run_in(cwd, args):
         raise FFmpegError(proc.stderr.strip()[-1500:])
 
 
+def chosen_only(shot):
+    """Le plan tel que l'utilisateur l'a réglé, sans rien d'ajouté tout seul : les effets repérés dans
+    la vidéo modèle (zoom, tremblement, vignettage, flashs, fondus…), son look copié et ses transitions
+    ne sont PAS appliqués. Seuls comptent les réglages choisis à la main (filtre, transition, effets
+    cochés, recadrage, vitesse…)."""
+    sh = dict(shot)
+    sh["effects"] = {k: v for k, v in (shot.get("user_effects") or {}).items() if v is not None}
+    if not shot.get("user_transition"):
+        sh["transition"] = {"type": "cut", "duration": 0.0}
+    slot = dict(shot.get("slot") or {})
+    if slot.get("filter", "auto") == "auto":
+        slot["filter"] = "none"
+    sh["slot"] = slot
+    return sh
+
+
 def render(project, pdir, fd, out_path, progress=lambda p, m="": None):
+    project = dict(project, shots=[chosen_only(sh) for sh in project["shots"]])
     meta = project["meta"]
     shots = project["shots"]
     opts = project.get("options", {})

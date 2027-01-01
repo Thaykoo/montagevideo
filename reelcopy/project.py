@@ -429,6 +429,7 @@ def update_shot(pid, i, data):
             if tt == "zoom" and dur <= 0:
                 dur = 0.3  # durée de chaque moitié : fin du plan d'avant + début de celui-ci
             sh["transition"] = {"type": tt, "duration": 0.0 if tt == "cut" else dur}
+            sh["user_transition"] = True  # choisie à la main : c'est la seule qu'on applique au rendu
         if "effects" in data and isinstance(data["effects"], dict):
             eff = sh.setdefault("effects", {})
             user = sh.setdefault("user_effects", {})
