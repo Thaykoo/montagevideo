@@ -484,12 +484,19 @@ def shot_from_range(fd, fps, s, e, transition=None):
                     "direction": "in" if cum > 1 else "out",
                     "amount": round(min(max(cum, 1 / cum), 1.6), 3),
                 }
-            txs, tys = fd["tx"][sl][ok], fd["ty"][sl][ok]
-            if len(txs) >= 6:
-                ker = np.ones(5) / 5
-                jx = txs - np.convolve(txs, ker, mode="same")
-                jy = tys - np.convolve(tys, ker, mode="same")
-                jitter = float(np.sqrt(np.mean(jx[2:-2] ** 2 + jy[2:-2] ** 2))) if len(txs) > 6 else 0.0
+            # tremblement mesuré sur chaque morceau continu (jamais en recollant deux bouts
+            # séparés par une coupe ou une image invalide : ça inventerait des secousses)
+            ker = np.ones(5) / 5
+            sq, idx = [], np.nonzero(ok)[0]
+            runs = np.split(idx, np.nonzero(np.diff(idx) > 1)[0] + 1) if len(idx) else []
+            for r in runs:
+                if len(r) > 6:
+                    txs, tys = fd["tx"][sl][r], fd["ty"][sl][r]
+                    jx = txs - np.convolve(txs, ker, mode="same")
+                    jy = tys - np.convolve(tys, ker, mode="same")
+                    sq.append(jx[2:-2] ** 2 + jy[2:-2] ** 2)
+            if sq:
+                jitter = float(np.sqrt(np.mean(np.concatenate(sq))))
                 if jitter > 0.012:
                     effects["shake"] = {"amount": round(min(jitter * 2.2, 0.05), 4)}
     if kind == "clip" and look["vignette"] < 0.66:
