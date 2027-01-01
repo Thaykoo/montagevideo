@@ -15,33 +15,25 @@ Le modèle de détourage d'objets (≈ 170 Mo) se télécharge tout seul la prem
 1. **Accueil** : dépose la vidéo que tu veux refaire. L'analyse prend quelques secondes.
 2. **Mes vidéos** : glisse tes clips d'un coup. Ils remplissent les cases vides dans l'ordre.
    Tu peux aussi glisser un clip directement sur un plan, ou le choisir dans le menu.
-3. Pour chaque plan, règle le **début dans ta vidéo** (la barre) et clique sur « Voir ce passage » pour vérifier.
-4. **🎬 Créer ma vidéo** : le rendu applique les durées, les transitions, les flashs, le zoom et le look de l'original.
+3. Pour chaque plan, clique sur **⛶ Agrandir : moment, zoom, position** : ta vidéo s'affiche en grand, au
+   format final. Fais glisser l'image pour la déplacer, zoome (réglette, molette ou deux doigts), choisis le
+   moment avec le cadre bleu et la vitesse, puis **Valider**.
+4. **🎬 Créer ma vidéo** : le rendu reprend les durées des plans. Tes vidéos restent telles quelles :
+   aucun filtre, zoom, tremblement, flash ni fondu n'est ajouté tout seul, seulement ce que tu choisis.
    Le son d'origine est remis par-dessus. Clique ensuite sur **⬇ Télécharger**.
 
 ### Découpe sur la musique
-- **🎵 Découper selon la musique** : refait les coupes sur les coups de la musique (passages forts),
-  un plan par passage calme. Le menu à côté règle la densité : à chaque coup, 1 coup sur 2,
-  2 vidéos ou 1 vidéo par passage fort.
-
-### Vidéo dans un masque (lunettes, écran…)
-- La forme du verre est suivie image par image d'après ses couleurs : la vidéo ne remplit que la
-  partie visible, même quand la tête se relève ou tourne.
-- **La vidéo démarre** : dès le début du plan, dès que le verre apparaît, ou après X secondes.
-- **La personne sort du masque à la fin** : la personne de la vidéo incrustée (avec sa planche ou
-  ses skis) est détourée et dépasse du verre pendant la fin du plan.
-- Un plan « suite » sans vidéo, réglé sur la vidéo du masque, la reprend en plein écran là où elle
-  s'est arrêtée.
+- **🎵 Découper selon la musique** : refait les coupes sur les coups de la musique.
+  **✨ meilleur découpage** (conseillé) : seulement les vrais coups forts, jamais moins de 0,3 s par plan ;
+  là où la musique ne donne rien, il reprend les coupes de la vidéo modèle.
+  Autres choix : à chaque coup, 1 coup sur 2, 2 vidéos ou 1 vidéo par passage fort.
 
 ### À savoir
 - **Suite du plan** (en bleu) : après un flash, la même vidéo continue toute seule. Tu n'as rien à mettre.
-- **◎ Zone** (sur un clip) : dessine une zone (les verres d'un masque, un écran…). Elle est suivie
-  automatiquement, et tu choisis ensuite, plan par plan, la vidéo à mettre dedans.
-  Filme ton plan **brut, sans zoom** : c'est le logiciel qui ajoute le zoom.
-- **Réglages du plan** : filtre (look copié, N&B, négatif…), vitesse (ralenti / accéléré), recadrage,
-  texte à l'écran, transition. La vidéo d'un masque garde sa vitesse normale même si le plan est accéléré.
+- **Réglages du plan** : filtre (aucun par défaut ; N&B, négatif… si tu le choisis), vitesse,
+  recadrage, texte à l'écran, transition (coupe franche par défaut).
 - **✂ Ajouter une coupe ici** / **Fusionner avec le plan suivant** : pour corriger la détection.
-- **Vidéo modèle** : l'original avec le numéro, la durée et les effets de chaque plan. Pratique pour savoir quoi filmer.
+- **Vidéo modèle** : l'original avec le numéro et la durée de chaque plan. Pratique pour savoir quoi filmer.
 - **Réutiliser** (sur l'accueil) : garde le modèle et repart à zéro pour une nouvelle vidéo.
 
 Les projets sont rangés dans le dossier `projets/`.

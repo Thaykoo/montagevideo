@@ -1,7 +1,9 @@
 # ReelCopy
 
 Logiciel local pour refaire le montage d'un Reel Instagram/TikTok (« vidéo modèle ») avec ses propres
-vidéos : il découpe le modèle en plans, copie les effets et le look, et l'utilisateur place ses clips.
+vidéos : il découpe le modèle en plans (calés sur la musique) et l'utilisateur place ses clips.
+Le rendu n'ajoute RIEN tout seul (ni filtre/look, ni zoom, tremblement, flash, fondu, transition) :
+seulement ce que l'utilisateur choisit (`renderer.chosen_only`). Plus de vidéo dans le masque dans l'interface.
 Il tourne sur un PC Linux (serveur Flask + FFmpeg + OpenCV) ; l'interface web s'ouvre sur le PC ou sur
 le téléphone (même Wi-Fi, QR code du bouton « 📱 Téléphone »).
 
@@ -12,7 +14,7 @@ L'utilisateur n'est pas développeur et parle français : interface, messages et
 - `reelcopy/analyzer.py` : coupes, effets (flash, zoom, négatif…) et look de la vidéo modèle.
 - `reelcopy/project.py` : projets (`projets/<id>/project.json`), clips, plans, tâches en arrière-plan.
 - `reelcopy/renderer.py` : rendu final avec FFmpeg (formats 9:16, 4:5, 1:1, 16:9).
-- `reelcopy/overlay.py` : vidéo incrustée dans une zone suivie (verres de masque), personne qui sort du masque.
+- `reelcopy/overlay.py` : vidéo incrustée dans une zone (masque) — retirée de l'interface, code gardé.
 - `reelcopy/segment.py` : détourage (MediaPipe pour la personne, IS-Net pour planche/skis, téléchargé au besoin).
 - `reelcopy/music.py` : coupes sur les coups de la musique. `reelcopy/color.py` : transfert de look.
 - `static/` : interface (HTML/CSS/JS sans framework), utilisable au doigt sur téléphone.

@@ -31,8 +31,8 @@
 <main id="home" class="view">
   <section class="hero">
     <h1>Dépose la vidéo que tu veux refaire</h1>
-    <p>Le logiciel trouve chaque coupe, les durées, les transitions, les flashs, le zoom et le look (N&amp;B, couleurs…).<br>
-      Ensuite tu glisses tes propres vidéos dans les cases et tu obtiens la même vidéo… avec tes images.</p>
+    <p>Le logiciel trouve chaque coupe et les durées, calées sur la musique.<br>
+      Ensuite tu glisses tes propres vidéos dans les cases : elles restent telles quelles, sans filtre ni zoom ajouté.</p>
     <label class="drop big" id="refDrop">
       <input type="file" id="refInput" accept="video/*" hidden>
       <div class="drop-icon">⬆</div>
@@ -58,7 +58,6 @@
       <div class="player-wrap" id="playerWrap"><video id="player" controls playsinline></video>
         <div class="stale hidden" id="staleBanner">⚠ Ta vidéo n'est plus à jour avec tes derniers changements
           <button class="btn small primary" id="staleBtn">🔄 Mettre à jour ma vidéo</button></div>
-        <button class="btn primary frame-float hidden" id="frameFloat">✥ Déplacer / zoomer l'image dans le masque</button>
         <div id="playerEmpty" class="player-empty hidden"></div></div>
       <div class="compare hidden" id="compareWrap">
         <div class="cmp-label">Original</div>
@@ -70,10 +69,10 @@
       <div class="timeline" id="timeline"><div class="playhead" id="playhead"></div></div>
       <div class="legend"><span class="lg filled"></span>rempli <span class="lg auto"></span>suite auto
         <span class="lg empty"></span>vide <span class="lg black"></span>écran noir/blanc</div>
-      <div class="row gap">
+      <div class="row gap wrap">
         <button class="btn ghost" id="musicCutBtn" title="Coupe sur les coups de la musique dans les passages forts, un plan par passage calme">🎵 Découper selon la musique</button>
         <select id="musicEvery" title="Moins de coupes = moins de vidéos à trouver">
-          <option value="auto">✨ meilleur découpage (coups forts)</option>
+          <option value="auto">✨ meilleur découpage</option>
           <option value="e1">à chaque coup</option><option value="e2">1 coup sur 2</option>
           <option value="p2">2 vidéos par passage fort</option><option value="p1">1 vidéo par passage fort</option></select>
         <button class="btn ghost" id="splitBtn" title="Ajoute une coupe à l'endroit où est la vidéo d'origine">✂ Ajouter une coupe ici</button>
@@ -107,8 +106,6 @@
           <span id="audioName" class="muted small"></span>
           <label class="small">Démarrer la musique à <input type="number" id="audioOffset" min="0" step="0.1" value="0" class="numin"> s</label>
         </div>
-        <div class="field"><label>Intensité du look copié <b id="lookVal">85%</b></label>
-          <input type="range" id="lookStrength" min="0" max="1" step="0.05" value="0.85"></div>
         <button class="btn primary wide" id="renderBtn">🎬 Créer ma vidéo</button>
         <div class="progress hidden" id="renderProg"><div class="bar"></div><span></span></div>
         <div id="renderResult" class="hidden"><a class="btn wide" id="dlRender">⬇ Télécharger ma vidéo</a></div>
@@ -138,62 +135,20 @@
   </div>
 </main>
 
-<!-- ===================== ZONE D'INCRUSTATION ===================== -->
-<div class="modal hidden" id="zoneModal">
-  <div class="modal-box">
-    <div class="row between"><h3>Zone d'incrustation — <span id="zoneClipName"></span></h3><button class="btn ghost" onclick="closeZone()">✕</button></div>
-    <p class="muted small">1. Avance la vidéo à un moment où la zone est bien visible. 2. Dessine un rectangle <b>autour</b> des verres (un peu plus grand que le verre, le contour exact est détecté tout seul).
-      3. Enregistre : la zone sera suivie automatiquement sur tout le clip. Ensuite, dans chaque plan, choisis la vidéo à mettre dedans.</p>
-    <div class="zone-stage" id="zoneStage">
-      <video id="zoneVideo" playsinline muted></video>
-      <canvas id="zoneCanvas"></canvas>
-    </div>
-    <input type="range" id="zoneScrub" min="0" max="1" step="0.01" value="0" class="wide">
-    <div class="row gap wrap">
-      <div class="field"><label>Forme</label><select id="zoneShape">
-        <option value="auto">✨ Contour automatique (détecte le verre)</option><option value="rounded">Arrondie</option><option value="ellipse">Ovale</option><option value="rect">Rectangle (écran)</option></select></div>
-      <div class="field"><label>Mélange</label><select id="zoneBlend">
-        <option value="normal">Normal</option><option value="reflet">Reflet (garde un peu l'original)</option><option value="screen">Lumière (écran)</option></select></div>
-      <div class="field"><label>Douceur du bord</label><input type="range" id="zoneFeather" min="0" max="0.15" step="0.005" value="0.02"></div>
-      <div class="field"><label>Ajuster le bord (rentrer ↔ sortir)</label><input type="range" id="zoneShrink" min="-0.03" max="0.06" step="0.005" value="0" style="direction:rtl"></div>
-      <div class="field"><label>Opacité</label><input type="range" id="zoneOpacity" min="0.3" max="1" step="0.05" value="1"></div>
-    </div>
-    <div class="row gap">
-      <button class="btn primary" id="zoneSave">Enregistrer et suivre la zone</button>
-      <button class="btn ghost" id="zonePreview" disabled>▶ Voir le suivi</button>
-      <button class="btn ghost danger" id="zoneDelete">Supprimer la zone</button>
-      <div class="progress hidden" id="zoneProg"><div class="bar"></div><span></span></div>
-    </div>
-  </div>
-</div>
-
-<div class="modal hidden" id="frameModal">
-  <div class="modal-box frame-box">
-    <div class="row between"><h3>Cadrer la vidéo dans le masque — plan <span id="fmShot"></span></h3><button class="btn ghost" id="fmClose">✕</button></div>
-    <p class="muted small">Fais <b>glisser</b> l'image pour choisir ce qu'on voit dans les lunettes, <b>molette</b> (ou curseur) pour zoomer,
-      et choisis le moment de la vidéo avec le curseur « Moment ». ▶ pour voir le passage en mouvement.</p>
-    <div class="frame-stage"><canvas id="fmCanvas" width="640" height="420"></canvas></div>
-    <div class="grid2 mt">
-      <div class="field"><label>Zoom <b id="fmZoomV">×1.0</b></label><div class="row gap"><button class="btn small ghost" id="fmZoomOut" type="button" aria-label="Dézoomer">−</button><input type="range" id="fmZoom" min="0.4" max="4" step="0.05" value="1" style="flex:1"><button class="btn small ghost" id="fmZoomIn" type="button" aria-label="Zoomer">+</button></div>
-        <div class="small muted">Sur téléphone : écarte ou pince deux doigts sur l'image.</div></div>
-      <div class="field"><label>Moment de la vidéo : <b id="fmOffV">0.0 s</b></label><input type="range" id="fmOff" min="0" max="1" step="0.04" value="0"></div>
-    </div>
-    <div class="row gap">
-      <button class="btn ghost" id="fmPlay">▶ Voir le passage</button>
-      <button class="btn ghost" id="fmCenter">Recentrer</button>
-      <span style="flex:1"></span>
-      <button class="btn primary" id="fmSave">Valider ce cadrage</button>
-    </div>
-    <video id="fmMain" muted playsinline preload="auto" class="offscreen"></video>
-    <video id="fmIns" muted playsinline preload="auto" class="offscreen"></video>
-  </div>
-</div>
-
 <div class="modal hidden" id="passModal">
-  <div class="modal-box">
-    <div class="row between"><h3>Choisir le passage — plan <span id="pmShot"></span></h3><button class="btn ghost" id="pmClose">✕</button></div>
-    <p class="muted small">Fais <b>glisser le cadre bleu</b> (ou touche la bande) : la vidéo montre l'image où commence le plan. ▶ pour voir le passage.</p>
-    <video id="pmVid" class="pm-vid" muted playsinline preload="auto"></video>
+  <div class="modal-box pm-box">
+    <div class="row between"><h3>Ta vidéo dans le plan <span id="pmShot"></span></h3><button class="btn ghost" id="pmClose" aria-label="Fermer">✕</button></div>
+    <p class="muted small">L'image montre <b>exactement ce qu'on verra</b> dans ta vidéo finale.
+      <b>Fais glisser</b> l'image pour la déplacer, zoome avec la réglette (ou deux doigts / la molette),
+      et choisis le moment avec le <b>cadre bleu</b> sous l'image.</p>
+    <div class="pm-stage" id="pmStage"><div class="pm-win"><video id="pmVid" muted playsinline preload="auto"></video></div></div>
+    <div class="row gap mt pm-zoom">
+      <button class="btn small ghost" id="pmZoomOut" type="button" aria-label="Dézoomer">−</button>
+      <input type="range" id="pmZoom" min="1" max="4" step="0.05" value="1">
+      <button class="btn small ghost" id="pmZoomIn" type="button" aria-label="Zoomer">+</button>
+      <b id="pmZoomV" class="small">×1.0</b>
+      <button class="btn small ghost" id="pmCenter" type="button">Recentrer</button>
+    </div>
     <div class="mtl pm-mtl" id="pmBar"><img id="pmStrip" alt="" draggable="false"><div class="mtl-seg mask" id="pmSeg"><span id="pmSegLabel"></span></div><div class="pm-head" id="pmHead"></div></div>
     <div class="row between small muted"><span>0 s</span><b id="pmInfo"></b><span id="pmTotal"></span></div>
     <div class="row gap wrap mt">
@@ -201,9 +156,13 @@
       <button class="btn small ghost" data-pmstep="-0.1">◀ 0,1 s</button>
       <button class="btn small ghost" data-pmstep="0.1">0,1 s ▶</button>
       <button class="btn small ghost" data-pmstep="1">1 s ▶</button>
-      <button class="btn small" id="pmPlay">▶ Voir le passage</button>
+      <label class="small">Vitesse <select id="pmSpeed"></select></label>
+      <label class="small">Cadrage <select id="pmFit"><option value="cover">Remplir l'écran</option><option value="contain">Vidéo entière (bandes noires)</option></select></label>
+    </div>
+    <div class="row gap mt">
+      <button class="btn" id="pmPlay">▶ Voir le passage</button>
       <span style="flex:1"></span>
-      <button class="btn primary" id="pmSave">Valider ce passage</button>
+      <button class="btn primary" id="pmSave">Valider</button>
     </div>
   </div>
 </div>
